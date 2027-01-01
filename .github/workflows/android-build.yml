@@ -9,13 +9,14 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: 'Build type (release = permanent signed APK/AAB, debug = test APK)'
+        description: 'Build type (auto = release if secrets exist, else persistent debug APK)'
         required: true
-        default: 'release'
+        default: 'auto'
         type: choice
         options:
-          - release
+          - auto
           - debug
+          - release
       version_name:
         description: 'Optional custom versionName (e.g. 1.1.0). Leave blank to keep default.'
         required: false
@@ -100,12 +101,24 @@ jobs:
 
       - name: Determine build type
         id: meta
+        env:
+          HAS_RELEASE_SECRETS: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            BUILD_TYPE="${{ inputs.build_type }}"
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            REQUESTED="${{ inputs.build_type }}"
+            if [ "$REQUESTED" = "auto" ]; then
+              if [ "$HAS_RELEASE_SECRETS" = "true" ]; then
+                BUILD_TYPE="release"
+              else
+                echo "::notice::Release keystore secrets are not set yet. Building persistent-signed Debug APK using repository debug.keystore.base64 so you can install & update without uninstalling!"
+                BUILD_TYPE="debug"
+              fi
+            else
+              BUILD_TYPE="$REQUESTED"
+            fi
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]] && [ "$HAS_RELEASE_SECRETS" = "true" ]; then
             BUILD_TYPE="release"
-          elif [ "${{ github.event_name }}" = "push" ] && [ -n "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ]; then
+          elif [ "${{ github.event_name }}" = "push" ] && [ "$HAS_RELEASE_SECRETS" = "true" ]; then
             BUILD_TYPE="release"
           else
             BUILD_TYPE="debug"
