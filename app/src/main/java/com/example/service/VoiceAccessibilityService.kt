@@ -160,7 +160,9 @@ class VoiceAccessibilityService : AccessibilityService() {
         private var instance: WeakReference<VoiceAccessibilityService>? = null
 
         fun insertText(text: String): Boolean {
-            return instance?.get()?.insertTextInternal(text) ?: false
+            return runCatching {
+                instance?.get()?.insertTextInternal(text) ?: false
+            }.getOrDefault(false)
         }
     }
 }

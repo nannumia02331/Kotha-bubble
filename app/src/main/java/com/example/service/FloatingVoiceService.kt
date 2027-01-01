@@ -91,6 +91,8 @@ class FloatingVoiceService : Service() {
     private var menuRoot: LinearLayout? = null
     private var menuParams: WindowManager.LayoutParams? = null
     private var isMenuVisible = false
+    private var isServiceDestroyed = false
+    private var isVisualListening = false
 
     private var hidePillRunnable: Runnable? = null
 
@@ -138,9 +140,10 @@ class FloatingVoiceService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceDestroyed = true
         _isRunning.value = false
         _runtimeStatus.value = RuntimeStatus.Idle
-        hidePillRunnable?.let { mainHandler.removeCallbacks(it) }
+        mainHandler.removeCallbacksAndMessages(null)
         speechManager.destroy()
         removeOverlaySafely(menuRoot)
         removeOverlaySafely(pillRoot)
@@ -226,39 +229,53 @@ class FloatingVoiceService : Service() {
 
     private fun setupSpeechCallbacks() {
         speechManager.onPartialTranscript = { partial ->
-            _runtimeStatus.value = RuntimeStatus.Typing(partial)
-            if (currentSettings.showTranscriptPill) {
-                showPill(partial, isError = false, autoHideMs = 0L)
+            runOnMain {
+                if (isServiceDestroyed) return@runOnMain
+                _runtimeStatus.value = RuntimeStatus.Typing(partial)
+                if (currentSettings.showTranscriptPill) {
+                    showPill(partial, isError = false, autoHideMs = 0L)
+                }
             }
         }
 
         speechManager.onFinalTranscript = { punctuated, _, locale, modeUsed ->
-            _runtimeStatus.value = RuntimeStatus.Idle
-            val isBn = currentSettings.uiLanguage.code == "bn"
-            val deliveryMode = currentSettings.textDeliveryMode
+            runOnMain {
+                if (isServiceDestroyed) return@runOnMain
+                _runtimeStatus.value = RuntimeStatus.Idle
+                val isBn = currentSettings.uiLanguage.code == "bn"
+                val deliveryMode = currentSettings.textDeliveryMode
 
-            val (feedback, isError, pillClickAction) = when (deliveryMode) {
-                TextDeliveryMode.DIRECT_ONLY -> {
-                    val inserted = VoiceAccessibilityService.insertText(punctuated)
-                    when {
-                        inserted -> Triple("✓ $punctuated", false, null)
-                        !PermissionHelper.isAccessibilityServiceEnabled(this) -> Triple(
-                            if (isBn) "সরাসরি লিখতে অটো-টাইপ চালু করুন (ট্যাপ)" else "Tap to enable Auto-Type service",
-                            true,
-                            { PermissionHelper.openAccessibilitySettings(this) },
-                        )
-                        else -> Triple(
-                            if (isBn) "কোনো ইনপুট ফিল্ড সিলেক্ট করা নেই (কপি হয়নি)" else "Tap an input field first (not copied)",
-                            true,
-                            null,
-                        )
+                val (feedback, isError, pillClickAction) = when (deliveryMode) {
+                    TextDeliveryMode.DIRECT_ONLY -> {
+                        val inserted = VoiceAccessibilityService.insertText(punctuated)
+                        when {
+                            inserted -> Triple("✓ $punctuated", false, null)
+                            !PermissionHelper.isAccessibilityServiceEnabled(this) -> Triple(
+                                if (isBn) "সরাসরি লিখতে অটো-টাইপ চালু করুন (ট্যাপ)" else "Tap to enable Auto-Type service",
+                                true,
+                                { PermissionHelper.openAccessibilitySettings(this) },
+                            )
+                            else -> Triple(
+                                if (isBn) "কোনো ইনপুট ফিল্ড সিলেক্ট করা নেই (কপি হয়নি)" else "Tap an input field first (not copied)",
+                                true,
+                                null,
+                            )
+                        }
                     }
-                }
-                TextDeliveryMode.DIRECT_WITH_FALLBACK -> {
-                    val inserted = VoiceAccessibilityService.insertText(punctuated)
-                    if (inserted) {
-                        Triple("✓ $punctuated", false, null)
-                    } else {
+                    TextDeliveryMode.DIRECT_WITH_FALLBACK -> {
+                        val inserted = VoiceAccessibilityService.insertText(punctuated)
+                        if (inserted) {
+                            Triple("✓ $punctuated", false, null)
+                        } else {
+                            copyToClipboard(punctuated)
+                            Triple(
+                                if (isBn) "কপি হয়েছে: $punctuated" else "Copied: $punctuated",
+                                false,
+                                null,
+                            )
+                        }
+                    }
+                    TextDeliveryMode.CLIPBOARD_ONLY -> {
                         copyToClipboard(punctuated)
                         Triple(
                             if (isBn) "কপি হয়েছে: $punctuated" else "Copied: $punctuated",
@@ -267,43 +284,38 @@ class FloatingVoiceService : Service() {
                         )
                     }
                 }
-                TextDeliveryMode.CLIPBOARD_ONLY -> {
-                    copyToClipboard(punctuated)
-                    Triple(
-                        if (isBn) "কপি হয়েছে: $punctuated" else "Copied: $punctuated",
-                        false,
-                        null,
+
+                scope.launch {
+                    prefsRepo.addHistoryEntry(
+                        text = punctuated,
+                        locale = locale,
+                        modeUsed = modeUsed,
+                        autoPunctuated = currentSettings.autoPunctuation,
                     )
                 }
-            }
 
-            scope.launch {
-                prefsRepo.addHistoryEntry(
-                    text = punctuated,
-                    locale = locale,
-                    modeUsed = modeUsed,
-                    autoPunctuated = currentSettings.autoPunctuation,
-                )
+                if (currentSettings.showTranscriptPill || isError) {
+                    showPill(feedback, isError = isError, autoHideMs = 3200L, onClick = pillClickAction)
+                } else {
+                    Toast.makeText(this, feedback, Toast.LENGTH_SHORT).show()
+                }
+                vibrateLight()
+                speechManager.resetToIdle()
             }
-
-            if (currentSettings.showTranscriptPill || isError) {
-                showPill(feedback, isError = isError, autoHideMs = 3200L, onClick = pillClickAction)
-            } else {
-                Toast.makeText(this, feedback, Toast.LENGTH_SHORT).show()
-            }
-            vibrateLight()
-            speechManager.resetToIdle()
         }
 
         speechManager.onErrorEvent = { bn, en ->
-            val msg = if (currentSettings.uiLanguage.code == "bn") bn else en
-            _runtimeStatus.value = RuntimeStatus.Error(msg)
-            showPill(msg, isError = true, autoHideMs = 2800L)
-            mainHandler.postDelayed({
-                if (_runtimeStatus.value is RuntimeStatus.Error) {
-                    _runtimeStatus.value = RuntimeStatus.Idle
-                }
-            }, 2200L)
+            runOnMain {
+                if (isServiceDestroyed) return@runOnMain
+                val msg = if (currentSettings.uiLanguage.code == "bn") bn else en
+                _runtimeStatus.value = RuntimeStatus.Error(msg)
+                showPill(msg, isError = true, autoHideMs = 3200L)
+                mainHandler.postDelayed({
+                    if (!isServiceDestroyed && _runtimeStatus.value is RuntimeStatus.Error) {
+                        _runtimeStatus.value = RuntimeStatus.Idle
+                    }
+                }, 2200L)
+            }
         }
     }
 
@@ -340,10 +352,15 @@ class FloatingVoiceService : Service() {
                         haloView?.scaleX = scale
                         haloView?.scaleY = scale
                         haloView?.alpha = 0.42f
-                        applyBubbleVisuals(currentSettings, listening = true)
+                        if (!isVisualListening) {
+                            applyBubbleVisuals(currentSettings, listening = true)
+                        }
                     }
                     is SpeechUiState.Processing -> {
                         _runtimeStatus.value = RuntimeStatus.Processing
+                        if (isVisualListening) {
+                            applyBubbleVisuals(currentSettings, listening = false)
+                        }
                         if (currentSettings.showTranscriptPill) {
                             val label = if (currentSettings.speechLocale.isBengali) "রূপান্তর হচ্ছে…" else "Processing…"
                             showPill(label, isError = false, autoHideMs = 0L)
@@ -512,6 +529,8 @@ class FloatingVoiceService : Service() {
     }
 
     private fun applyBubbleVisuals(settings: BubbleSettings, listening: Boolean = false) {
+        if (isServiceDestroyed) return
+        isVisualListening = listening
         val root = bubbleRoot ?: return
         val circle = circleView ?: return
         val halo = haloView ?: return
@@ -645,6 +664,7 @@ class FloatingVoiceService : Service() {
         autoHideMs: Long,
         onClick: (() -> Unit)? = null,
     ) {
+        if (isServiceDestroyed) return
         hidePillRunnable?.let { mainHandler.removeCallbacks(it) }
 
         if (pillRoot == null) {
@@ -891,8 +911,10 @@ class FloatingVoiceService : Service() {
     }
 
     private fun copyToClipboard(text: String) {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        cm.setPrimaryClip(ClipData.newPlainText("Kotha Bubble", text))
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            cm.setPrimaryClip(ClipData.newPlainText("Kotha Bubble", text))
+        }
     }
 
     private fun vibrateLight() {
@@ -915,9 +937,17 @@ class FloatingVoiceService : Service() {
         }
     }
 
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
     private fun removeOverlaySafely(view: View?) {
         if (view != null) {
-            runCatching { windowManager.removeView(view) }
+            runOnMain { runCatching { windowManager.removeView(view) } }
         }
     }
 

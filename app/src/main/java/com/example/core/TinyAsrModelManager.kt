@@ -102,6 +102,9 @@ object TinyAsrModelManager {
     private val _vadReady = MutableStateFlow(false)
     val vadReady: StateFlow<Boolean> = _vadReady.asStateFlow()
 
+    private const val MIN_VAD_BYTES = 1_000_000L
+    private const val MIN_PACK_BYTES = 15_000_000L
+
     fun getModelDir(context: Context): File {
         val dir = File(context.applicationContext.filesDir, MODEL_DIR_NAME)
         if (!dir.exists()) dir.mkdirs()
@@ -115,7 +118,7 @@ object TinyAsrModelManager {
     fun refreshStatus(context: Context) {
         val appCtx = context.applicationContext
         val vadFile = getVadFile(appCtx)
-        val isVadOk = vadFile.exists() && vadFile.length() > 100_000L
+        val isVadOk = vadFile.exists() && vadFile.length() > MIN_VAD_BYTES
         _vadReady.value = isVadOk
 
         _packStates.update { current ->
@@ -123,7 +126,7 @@ object TinyAsrModelManager {
             TinyAsrPack.entries.forEach { pack ->
                 if (activeJobs[pack]?.isActive == true) return@forEach
                 val file = getPackFile(appCtx, pack)
-                next[pack] = if (isVadOk && file.exists() && file.length() > 5_000_000L) {
+                next[pack] = if (isVadOk && file.exists() && file.length() > MIN_PACK_BYTES) {
                     PackDownloadState.Ready(file.length())
                 } else {
                     PackDownloadState.NotDownloaded
@@ -136,7 +139,7 @@ object TinyAsrModelManager {
     fun isPackReady(context: Context, pack: TinyAsrPack): Boolean {
         val vad = getVadFile(context)
         val model = getPackFile(context, pack)
-        return vad.exists() && vad.length() > 100_000L && model.exists() && model.length() > 5_000_000L
+        return vad.exists() && vad.length() > MIN_VAD_BYTES && model.exists() && model.length() > MIN_PACK_BYTES
     }
 
     fun downloadPack(context: Context, pack: TinyAsrPack) {
@@ -154,7 +157,7 @@ object TinyAsrModelManager {
             val packTmp = File(modelDir, "${pack.fileName}.tmp")
 
             try {
-                val needVad = !(vadFile.exists() && vadFile.length() > 100_000L)
+                val needVad = !(vadFile.exists() && vadFile.length() > MIN_VAD_BYTES)
                 val totalExpected = pack.approxSizeBytes + if (needVad) VAD_APPROX_BYTES else 0L
                 var downloadedBefore = 0L
 
@@ -171,7 +174,7 @@ object TinyAsrModelManager {
                         },
                     )
                     updateState(pack, PackDownloadState.Extracting)
-                    gunzipFile(vadGzTmp, vadTmp)
+                    gunzipFile(vadGzTmp, vadTmp, minOutputBytes = MIN_VAD_BYTES)
                     if (vadFile.exists()) vadFile.delete()
                     if (!vadTmp.renameTo(vadFile)) {
                         vadTmp.copyTo(vadFile, overwrite = true)
@@ -201,7 +204,7 @@ object TinyAsrModelManager {
 
                 // 3. Decompress GZIP atomically
                 updateState(pack, PackDownloadState.Extracting)
-                gunzipFile(packGzTmp, packTmp)
+                gunzipFile(packGzTmp, packTmp, minOutputBytes = MIN_PACK_BYTES)
                 if (packFile.exists()) packFile.delete()
                 if (!packTmp.renameTo(packFile)) {
                     packTmp.copyTo(packFile, overwrite = true)
@@ -311,6 +314,9 @@ object TinyAsrModelManager {
                     }
                     if (!isActive) throw CancellationException("Download cancelled")
                     output.flush()
+                    if (totalLength > 0L && totalRead != totalLength) {
+                        throw IllegalStateException("Incomplete download ($totalRead / $totalLength bytes)")
+                    }
                     onProgress(totalRead, totalLength)
                 }
             }
@@ -319,7 +325,7 @@ object TinyAsrModelManager {
         }
     }
 
-    private suspend fun gunzipFile(gzFile: File, outFile: File) = withContext(Dispatchers.IO) {
+    private suspend fun gunzipFile(gzFile: File, outFile: File, minOutputBytes: Long) = withContext(Dispatchers.IO) {
         GZIPInputStream(BufferedInputStream(FileInputStream(gzFile), 32 * 1024)).use { gzipIn ->
             BufferedOutputStream(FileOutputStream(outFile), 32 * 1024).use { out ->
                 val buffer = ByteArray(32 * 1024)
@@ -331,6 +337,10 @@ object TinyAsrModelManager {
                 if (!isActive) throw CancellationException("Extraction cancelled")
                 out.flush()
             }
+        }
+        if (outFile.length() < minOutputBytes) {
+            outFile.delete()
+            throw IllegalStateException("Extracted model file is incomplete (${outFile.length()} bytes)")
         }
     }
 }

@@ -51,17 +51,25 @@ class VoiceRecognitionManager(
 
         tinyAsrManager.onPartialTranscript = { text ->
             if (usingTinyAsr) {
-                onPartialTranscript?.invoke(text)
+                mainHandler.post {
+                    if (usingTinyAsr) onPartialTranscript?.invoke(text)
+                }
             }
         }
         tinyAsrManager.onFinalTranscript = { punctuated, raw, locale ->
             if (usingTinyAsr) {
-                onFinalTranscript?.invoke(punctuated, raw, locale, RecognitionMode.OFFLINE)
+                mainHandler.post {
+                    if (usingTinyAsr) {
+                        onFinalTranscript?.invoke(punctuated, raw, locale, RecognitionMode.OFFLINE)
+                    }
+                }
             }
         }
         tinyAsrManager.onErrorEvent = { bn, en ->
             if (usingTinyAsr) {
-                onErrorEvent?.invoke(bn, en)
+                mainHandler.post {
+                    if (usingTinyAsr) onErrorEvent?.invoke(bn, en)
+                }
             }
         }
 
@@ -95,11 +103,13 @@ class VoiceRecognitionManager(
     }
 
     fun isNetworkConnected(): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }.getOrDefault(false)
     }
 
     fun startListening(settings: BubbleSettings) {
@@ -188,11 +198,14 @@ class VoiceRecognitionManager(
     }
 
     private fun createRecognizerForMode(mode: RecognitionMode): SpeechRecognizer {
-        return if (mode == RecognitionMode.OFFLINE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isOnDeviceAvailable()) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        } else {
-            SpeechRecognizer.createSpeechRecognizer(context)
+        if (mode == RecognitionMode.OFFLINE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isOnDeviceAvailable()) {
+            try {
+                return SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            } catch (_: Exception) {
+                // Fall back to standard SpeechRecognizer on ROMs where on-device creation fails
+            }
         }
+        return SpeechRecognizer.createSpeechRecognizer(context)
     }
 
     fun stopListening() {
@@ -228,6 +241,9 @@ class VoiceRecognitionManager(
     }
 
     fun destroy() {
+        onFinalTranscript = null
+        onPartialTranscript = null
+        onErrorEvent = null
         tinyAsrManager.destroy()
         mainHandler.post {
             releaseRecognizerOnly()
