@@ -1,0 +1,192 @@
+name: Build Android APK & AAB
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Build type (release = permanent signed APK/AAB, debug = test APK)'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - debug
+      version_name:
+        description: 'Optional custom versionName (e.g. 1.1.0). Leave blank to keep default.'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build & Test Kotha Bubble
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 37 (if needed)
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;36.0.0" || sdkmanager "platform-tools" "platforms;android-36"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Determine build type
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            BUILD_TYPE="${{ inputs.build_type }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            BUILD_TYPE="release"
+          elif [ "${{ github.event_name }}" = "push" ] && [ -n "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ]; then
+            BUILD_TYPE="release"
+          else
+            BUILD_TYPE="debug"
+          fi
+          echo "build_type=$BUILD_TYPE" >> "$GITHUB_OUTPUT"
+          echo "Selected build_type=$BUILD_TYPE"
+
+      - name: Set up persistent versionCode (prevents uninstall on update)
+        run: |
+          # Keep versionCode strictly increasing across CI builds.
+          # Override base offset if needed using repository variable VERSION_CODE_OFFSET.
+          OFFSET="${{ vars.VERSION_CODE_OFFSET || '1' }}"
+          NEW_VERSION_CODE=$((OFFSET + ${{ github.run_number }}))
+          echo "Applying versionCode=$NEW_VERSION_CODE (keeps updates compatible without uninstalling)"
+          sed -i "s/versionCode = [0-9]\+/versionCode = ${NEW_VERSION_CODE}/" app/build.gradle.kts
+
+          CUSTOM_VERSION_NAME="${{ inputs.version_name }}"
+          if [ -z "$CUSTOM_VERSION_NAME" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            CUSTOM_VERSION_NAME="${GITHUB_REF_NAME#v}"
+          fi
+          if [ -n "$CUSTOM_VERSION_NAME" ]; then
+            echo "Applying versionName=\"$CUSTOM_VERSION_NAME\""
+            sed -i "s/versionName = \"[^\"]*\"/versionName = \"${CUSTOM_VERSION_NAME}\"/" app/build.gradle.kts
+          fi
+
+      - name: Ensure persistent Debug keystore (for debug builds)
+        if: steps.meta.outputs.build_type == 'debug'
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Decoding persistent DEBUG_KEYSTORE_BASE64 secret -> debug.keystore"
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+          elif [ -f "debug.keystore.base64" ]; then
+            echo "Decoding repository debug.keystore.base64 -> debug.keystore (keeps AI Studio debug updates compatible)"
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+          elif [ -f "debug.keystore" ]; then
+            echo "Using existing debug.keystore from repository."
+          else
+            echo "::warning::No persistent debug keystore found. Generating a temporary debug.keystore. Save it in GitHub Secrets so future updates do NOT require uninstalling the old app!"
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Decode persistent Release keystore (for release builds)
+        if: steps.meta.outputs.build_type == 'release'
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing required GitHub Secrets: RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD (alias must be 'upload'). See GITHUB_BUILD_GUIDE.md."
+            exit 1
+          fi
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          echo "KEYSTORE_PATH=${{ github.workspace }}/my-upload-key.jks" >> "$GITHUB_ENV"
+
+      - name: Run unit tests
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew :app:testDebugUnitTest --stacktrace
+          else
+            gradle :app:testDebugUnitTest --stacktrace
+          fi
+
+      - name: Build Debug APK
+        if: steps.meta.outputs.build_type == 'debug'
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew :app:assembleDebug --stacktrace
+          else
+            gradle :app:assembleDebug --stacktrace
+          fi
+
+      - name: Build Signed Release APK & AAB
+        if: steps.meta.outputs.build_type == 'release'
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew :app:assembleRelease :app:bundleRelease --stacktrace
+          else
+            gradle :app:assembleRelease :app:bundleRelease --stacktrace
+          fi
+
+      - name: Upload Debug APK artifact
+        if: steps.meta.outputs.build_type == 'debug'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kotha-bubble-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 30
+
+      - name: Upload Release APK & AAB artifacts
+        if: steps.meta.outputs.build_type == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kotha-bubble-release-artifacts
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+          retention-days: 90
+
+      - name: Create GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.meta.outputs.build_type == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+          generate_release_notes: true
+
+      - name: Clean up sensitive keystores from runner
+        if: always()
+        run: |
+          rm -f my-upload-key.jks
+          if [ -n "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" ]; then
+            rm -f debug.keystore
+          fi
