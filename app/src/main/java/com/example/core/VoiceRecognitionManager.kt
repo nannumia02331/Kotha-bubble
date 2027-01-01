@@ -11,24 +11,32 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
- * Native Android SpeechRecognizer wrapper supporting:
- * - Online cloud recognition
- * - Offline on-device recognition (API 31+ createOnDeviceSpeechRecognizer + EXTRA_PREFER_OFFLINE)
- * - Auto (Hybrid) mode switching based on connectivity and graceful fallback
- * - Real-time RMS audio level & partial results
+ * Unified speech recognition manager combining:
+ * 1) TinyASR (100% offline streaming Kotlin/JNI engine with downloadable bn/en model packs)
+ * 2) Android native SpeechRecognizer (Online cloud + On-Device offline fallback)
  */
 class VoiceRecognitionManager(
     private val context: Context,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     private var speechRecognizer: SpeechRecognizer? = null
+    private val tinyAsrManager = TinyAsrRecognitionManager(context)
+
     private var activeSettings: BubbleSettings = BubbleSettings()
     private var activeModeUsed: RecognitionMode = RecognitionMode.AUTO
+    private var usingTinyAsr = false
     private var triedFallback = false
 
     private val _state = MutableStateFlow<SpeechUiState>(SpeechUiState.Idle)
@@ -38,8 +46,40 @@ class VoiceRecognitionManager(
     var onPartialTranscript: ((text: String) -> Unit)? = null
     var onErrorEvent: ((messageBn: String, messageEn: String) -> Unit)? = null
 
+    init {
+        TinyAsrModelManager.refreshStatus(context)
+
+        tinyAsrManager.onPartialTranscript = { text ->
+            if (usingTinyAsr) {
+                onPartialTranscript?.invoke(text)
+            }
+        }
+        tinyAsrManager.onFinalTranscript = { punctuated, raw, locale ->
+            if (usingTinyAsr) {
+                onFinalTranscript?.invoke(punctuated, raw, locale, RecognitionMode.OFFLINE)
+            }
+        }
+        tinyAsrManager.onErrorEvent = { bn, en ->
+            if (usingTinyAsr) {
+                onErrorEvent?.invoke(bn, en)
+            }
+        }
+
+        scope.launch {
+            tinyAsrManager.state.collect { tinyState ->
+                if (usingTinyAsr) {
+                    _state.value = tinyState
+                }
+            }
+        }
+    }
+
     fun isRecognitionAvailable(): Boolean {
-        return SpeechRecognizer.isRecognitionAvailable(context) || isOnDeviceAvailable()
+        return SpeechRecognizer.isRecognitionAvailable(context) || isOnDeviceAvailable() || isAnyTinyAsrReady()
+    }
+
+    fun isAnyTinyAsrReady(): Boolean {
+        return TinyAsrPack.entries.any { TinyAsrModelManager.isPackReady(context, it) }
     }
 
     fun isOnDeviceAvailable(): Boolean {
@@ -65,23 +105,51 @@ class VoiceRecognitionManager(
     fun startListening(settings: BubbleSettings) {
         activeSettings = settings
         triedFallback = false
+        TinyAsrModelManager.refreshStatus(context)
+
+        val tinyPackReady = tinyAsrManager.isPackReady(settings.speechLocale)
+        val onlineAvailable = isNetworkConnected()
+
+        val shouldUseTinyAsr = when (settings.speechEngine) {
+            SpeechEngine.TINY_ASR -> true
+            SpeechEngine.ANDROID_NATIVE -> false
+            SpeechEngine.AUTO_SMART -> when (settings.recognitionMode) {
+                RecognitionMode.OFFLINE -> tinyPackReady
+                RecognitionMode.AUTO -> !onlineAvailable && tinyPackReady
+                RecognitionMode.ONLINE -> false
+            }
+        }
+
+        if (shouldUseTinyAsr) {
+            usingTinyAsr = true
+            releaseRecognizerOnly()
+            tinyAsrManager.startListening(settings)
+            return
+        }
+
+        usingTinyAsr = false
         val resolvedMode = when (settings.recognitionMode) {
             RecognitionMode.OFFLINE -> RecognitionMode.OFFLINE
             RecognitionMode.ONLINE -> RecognitionMode.ONLINE
-            RecognitionMode.AUTO -> if (isNetworkConnected()) RecognitionMode.ONLINE else RecognitionMode.OFFLINE
+            RecognitionMode.AUTO -> if (onlineAvailable) RecognitionMode.ONLINE else RecognitionMode.OFFLINE
         }
-        startInternal(resolvedMode, settings)
+        startNativeInternal(resolvedMode, settings)
     }
 
-    private fun startInternal(mode: RecognitionMode, settings: BubbleSettings) {
+    private fun startNativeInternal(mode: RecognitionMode, settings: BubbleSettings) {
         mainHandler.post {
             releaseRecognizerOnly()
             activeModeUsed = mode
             _state.value = SpeechUiState.Starting
 
-            if (!isRecognitionAvailable()) {
-                val bn = "ডিভাইসে স্পিচ রিকগনিশন সেবা পাওয়া যায়নি।"
-                val en = "Speech recognition service is not available on this device."
+            if (!SpeechRecognizer.isRecognitionAvailable(context) && !isOnDeviceAvailable()) {
+                if (tinyAsrManager.isPackReady(settings.speechLocale)) {
+                    usingTinyAsr = true
+                    tinyAsrManager.startListening(settings)
+                    return@post
+                }
+                val bn = "ডিভাইসে স্পিচ রিকগনিশন সেবা পাওয়া যায়নি। সেটিংস → TinyASR থেকে অফলাইন প্যাক ডাউনলোড করুন।"
+                val en = "Speech service unavailable. Download an offline TinyASR pack in Settings."
                 _state.value = SpeechUiState.Error(SpeechRecognizer.ERROR_CLIENT, bn, en)
                 onErrorEvent?.invoke(bn, en)
                 return@post
@@ -128,6 +196,10 @@ class VoiceRecognitionManager(
     }
 
     fun stopListening() {
+        if (usingTinyAsr) {
+            tinyAsrManager.stopListening()
+            return
+        }
         mainHandler.post {
             try {
                 speechRecognizer?.stopListening()
@@ -139,6 +211,9 @@ class VoiceRecognitionManager(
     }
 
     fun cancel() {
+        if (usingTinyAsr) {
+            tinyAsrManager.cancel()
+        }
         mainHandler.post {
             releaseRecognizerOnly()
             _state.value = SpeechUiState.Idle
@@ -146,14 +221,19 @@ class VoiceRecognitionManager(
     }
 
     fun resetToIdle() {
+        if (usingTinyAsr) {
+            tinyAsrManager.resetToIdle()
+        }
         _state.value = SpeechUiState.Idle
     }
 
     fun destroy() {
+        tinyAsrManager.destroy()
         mainHandler.post {
             releaseRecognizerOnly()
             _state.value = SpeechUiState.Idle
         }
+        scope.cancel()
     }
 
     private fun releaseRecognizerOnly() {
@@ -228,23 +308,21 @@ class VoiceRecognitionManager(
             }
 
             override fun onError(error: Int) {
-                // Auto fallback from offline <-> online once in AUTO mode
-                val shouldFallback = settings.recognitionMode == RecognitionMode.AUTO &&
+                // Auto fallback to TinyASR offline if network/native fails
+                val canFallbackToTiny = settings.speechEngine == SpeechEngine.AUTO_SMART &&
                     !triedFallback &&
+                    tinyAsrManager.isPackReady(settings.speechLocale) &&
                     (error == SpeechRecognizer.ERROR_NETWORK ||
                         error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
                         error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
                         error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
                         error == SpeechRecognizer.ERROR_SERVER)
 
-                if (shouldFallback) {
+                if (canFallbackToTiny) {
                     triedFallback = true
-                    val fallbackMode = if (activeModeUsed == RecognitionMode.ONLINE) {
-                        RecognitionMode.OFFLINE
-                    } else {
-                        RecognitionMode.ONLINE
-                    }
-                    startInternal(fallbackMode, settings)
+                    usingTinyAsr = true
+                    releaseRecognizerOnly()
+                    tinyAsrManager.startListening(settings)
                     return
                 }
 
@@ -265,7 +343,7 @@ class VoiceRecognitionManager(
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
             "মাইক্রোফোন পারমিশন প্রয়োজন।" to "Microphone permission is required."
         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-            "ইন্টারনেট সংযোগ নেই। অফলাইন মোড চেষ্টা করুন।" to "Network unavailable. Try Offline mode."
+            "ইন্টারনেট নেই। সেটিংস → TinyASR থেকে অফলাইন প্যাক ডাউনলোড করুন।" to "No internet. Download an offline TinyASR pack in Settings."
         SpeechRecognizer.ERROR_NO_MATCH ->
             "কথা বোঝা যায়নি, স্পষ্ট করে আবার বলুন।" to "Didn't catch that. Please try again."
         SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
@@ -275,7 +353,7 @@ class VoiceRecognitionManager(
         SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
             "সময় শেষ — কিছু বলা হয়নি।" to "Timed out — no speech heard."
         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
-            "এই ভাষার অফলাইন প্যাক পাওয়া যায়নি। সেটিংস থেকে ডাউনলোড করুন।" to "Language pack unavailable offline. Download in Speech Settings."
+            "অফলাইন প্যাক পাওয়া যায়নি। TinyASR থেকে ডাউনলোড করুন।" to "Offline pack unavailable. Download via TinyASR in Settings."
         else ->
             "ত্রুটি কোড $error — আবার চেষ্টা করুন।" to "Error code $error — please try again."
     }

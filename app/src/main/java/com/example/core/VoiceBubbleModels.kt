@@ -120,6 +120,82 @@ enum class BubbleThemeColor(
     }
 }
 
+enum class TextDeliveryMode(
+    val key: String,
+    val labelBn: String,
+    val labelEn: String,
+    val shortBn: String,
+    val shortEn: String,
+    val descBn: String,
+    val descEn: String,
+) {
+    DIRECT_ONLY(
+        key = "direct_only",
+        labelBn = "শুধু সরাসরি টাইপ (কপি হবে না)",
+        labelEn = "Direct Input Only (No Copy)",
+        shortBn = "সরাসরি টাইপ",
+        shortEn = "Direct Only",
+        descBn = "ক্লিপবোর্ডে কপি না করে সরাসরি ইনপুট ফিল্ডে লেখা বসাবে",
+        descEn = "Inserts text directly into the active field without touching clipboard",
+    ),
+    DIRECT_WITH_FALLBACK(
+        key = "direct_fallback",
+        labelBn = "সরাসরি টাইপ + ফলব্যাক কপি",
+        labelEn = "Direct + Clipboard Fallback",
+        shortBn = "টাইপ + কপি",
+        shortEn = "Type + Copy",
+        descBn = "আগে সরাসরি লেখার চেষ্টা করবে; ইনপুট ফিল্ড না পেলে কপি করবে",
+        descEn = "Types directly when focused; copies only if no text box is found",
+    ),
+    CLIPBOARD_ONLY(
+        key = "clipboard_only",
+        labelBn = "শুধু ক্লিপবোর্ডে কপি",
+        labelEn = "Clipboard Only",
+        shortBn = "শুধু কপি",
+        shortEn = "Copy Only",
+        descBn = "ইনপুট ফিল্ডে না লিখে প্রতিবার ক্লিপবোর্ডে কপি করে রাখবে",
+        descEn = "Always copies dictated text to clipboard instead of typing",
+    );
+
+    companion object {
+        fun fromKey(key: String?): TextDeliveryMode = entries.firstOrNull { it.key == key } ?: DIRECT_ONLY
+    }
+}
+
+enum class SpeechEngine(
+    val key: String,
+    val labelBn: String,
+    val labelEn: String,
+    val descBn: String,
+    val descEn: String,
+) {
+    AUTO_SMART(
+        key = "auto_smart",
+        labelBn = "স্মার্ট (অফলাইনে TinyASR)",
+        labelEn = "Smart (TinyASR Offline)",
+        descBn = "অফলাইন মোডে ডাউনলোড করা TinyASR ব্যবহার করে, অনলাইনে Android API",
+        descEn = "Uses downloaded TinyASR when offline, Android API when online",
+    ),
+    TINY_ASR(
+        key = "tiny_asr",
+        labelBn = "TinyASR (১০০% অফলাইন)",
+        labelEn = "TinyASR (100% Offline)",
+        descBn = "ইন্টারনেট ছাড়াই ডাউনলোড করা ভাষা ফাইলে দ্রুত টাইপিং",
+        descEn = "Runs completely on-device using downloaded TinyASR model packs",
+    ),
+    ANDROID_NATIVE(
+        key = "android_native",
+        labelBn = "Android SpeechRecognizer",
+        labelEn = "Android SpeechRecognizer",
+        descBn = "সিস্টেমের ডিফল্ট স্পিচ রিকগনিশন সেবা ব্যবহার করে",
+        descEn = "Uses the system's built-in speech recognition service",
+    );
+
+    companion object {
+        fun fromKey(key: String?): SpeechEngine = entries.firstOrNull { it.key == key } ?: AUTO_SMART
+    }
+}
+
 data class BubbleSettings(
     val uiLanguage: AppLanguage = AppLanguage.BENGALI,
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
@@ -130,9 +206,11 @@ data class BubbleSettings(
     val bubbleColor: BubbleThemeColor = BubbleThemeColor.TEAL,
     val speechLocale: SpeechLocale = SpeechLocale.BN_BD,
     val recognitionMode: RecognitionMode = RecognitionMode.AUTO,
+    val speechEngine: SpeechEngine = SpeechEngine.AUTO_SMART,
     val autoPunctuation: Boolean = true,
     val voicePunctuationCommands: Boolean = true,
-    val autoCopyClipboard: Boolean = true,
+    val textDeliveryMode: TextDeliveryMode = TextDeliveryMode.DIRECT_ONLY,
+    val autoCopyClipboard: Boolean = false,
     val snapToEdge: Boolean = false,
     val showTranscriptPill: Boolean = true,
     val vibrateOnTap: Boolean = true,

@@ -29,8 +29,10 @@ class BubblePreferencesRepository(private val context: Context) {
         val BUBBLE_COLOR = stringPreferencesKey("bubble_color")
         val SPEECH_LOCALE = stringPreferencesKey("speech_locale")
         val RECOGNITION_MODE = stringPreferencesKey("recognition_mode")
+        val SPEECH_ENGINE = stringPreferencesKey("speech_engine")
         val AUTO_PUNCTUATION = booleanPreferencesKey("auto_punctuation")
         val VOICE_COMMANDS = booleanPreferencesKey("voice_commands")
+        val TEXT_DELIVERY_MODE = stringPreferencesKey("text_delivery_mode")
         val AUTO_COPY = booleanPreferencesKey("auto_copy")
         val SNAP_TO_EDGE = booleanPreferencesKey("snap_to_edge")
         val SHOW_PILL = booleanPreferencesKey("show_pill")
@@ -42,6 +44,7 @@ class BubblePreferencesRepository(private val context: Context) {
     }
 
     val settingsFlow: Flow<BubbleSettings> = context.bubbleDataStore.data.map { prefs ->
+        val mode = TextDeliveryMode.fromKey(prefs[Keys.TEXT_DELIVERY_MODE])
         BubbleSettings(
             uiLanguage = if (prefs[Keys.UI_LANGUAGE] == AppLanguage.ENGLISH.code) {
                 AppLanguage.ENGLISH
@@ -57,9 +60,11 @@ class BubblePreferencesRepository(private val context: Context) {
             bubbleColor = BubbleThemeColor.fromKey(prefs[Keys.BUBBLE_COLOR]),
             speechLocale = SpeechLocale.fromTag(prefs[Keys.SPEECH_LOCALE]),
             recognitionMode = RecognitionMode.fromKey(prefs[Keys.RECOGNITION_MODE]),
+            speechEngine = SpeechEngine.fromKey(prefs[Keys.SPEECH_ENGINE]),
             autoPunctuation = prefs[Keys.AUTO_PUNCTUATION] ?: true,
             voicePunctuationCommands = prefs[Keys.VOICE_COMMANDS] ?: true,
-            autoCopyClipboard = prefs[Keys.AUTO_COPY] ?: true,
+            textDeliveryMode = mode,
+            autoCopyClipboard = mode != TextDeliveryMode.DIRECT_ONLY,
             snapToEdge = prefs[Keys.SNAP_TO_EDGE] ?: false,
             showTranscriptPill = prefs[Keys.SHOW_PILL] ?: true,
             vibrateOnTap = prefs[Keys.VIBRATE_ON_TAP] ?: true,
@@ -75,6 +80,7 @@ class BubblePreferencesRepository(private val context: Context) {
 
     suspend fun update(transform: (BubbleSettings) -> BubbleSettings) {
         context.bubbleDataStore.edit { prefs ->
+            val currentMode = TextDeliveryMode.fromKey(prefs[Keys.TEXT_DELIVERY_MODE])
             val current = BubbleSettings(
                 uiLanguage = if (prefs[Keys.UI_LANGUAGE] == AppLanguage.ENGLISH.code) {
                     AppLanguage.ENGLISH
@@ -90,9 +96,11 @@ class BubblePreferencesRepository(private val context: Context) {
                 bubbleColor = BubbleThemeColor.fromKey(prefs[Keys.BUBBLE_COLOR]),
                 speechLocale = SpeechLocale.fromTag(prefs[Keys.SPEECH_LOCALE]),
                 recognitionMode = RecognitionMode.fromKey(prefs[Keys.RECOGNITION_MODE]),
+                speechEngine = SpeechEngine.fromKey(prefs[Keys.SPEECH_ENGINE]),
                 autoPunctuation = prefs[Keys.AUTO_PUNCTUATION] ?: true,
                 voicePunctuationCommands = prefs[Keys.VOICE_COMMANDS] ?: true,
-                autoCopyClipboard = prefs[Keys.AUTO_COPY] ?: true,
+                textDeliveryMode = currentMode,
+                autoCopyClipboard = currentMode != TextDeliveryMode.DIRECT_ONLY,
                 snapToEdge = prefs[Keys.SNAP_TO_EDGE] ?: false,
                 showTranscriptPill = prefs[Keys.SHOW_PILL] ?: true,
                 vibrateOnTap = prefs[Keys.VIBRATE_ON_TAP] ?: true,
@@ -114,9 +122,11 @@ class BubblePreferencesRepository(private val context: Context) {
             prefs[Keys.BUBBLE_COLOR] = next.bubbleColor.key
             prefs[Keys.SPEECH_LOCALE] = next.speechLocale.tag
             prefs[Keys.RECOGNITION_MODE] = next.recognitionMode.key
+            prefs[Keys.SPEECH_ENGINE] = next.speechEngine.key
             prefs[Keys.AUTO_PUNCTUATION] = next.autoPunctuation
             prefs[Keys.VOICE_COMMANDS] = next.voicePunctuationCommands
-            prefs[Keys.AUTO_COPY] = next.autoCopyClipboard
+            prefs[Keys.TEXT_DELIVERY_MODE] = next.textDeliveryMode.key
+            prefs[Keys.AUTO_COPY] = next.textDeliveryMode != TextDeliveryMode.DIRECT_ONLY
             prefs[Keys.SNAP_TO_EDGE] = next.snapToEdge
             prefs[Keys.SHOW_PILL] = next.showTranscriptPill
             prefs[Keys.VIBRATE_ON_TAP] = next.vibrateOnTap

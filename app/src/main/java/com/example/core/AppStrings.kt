@@ -117,11 +117,28 @@ data class AppStrings(
         "যেমন: “দাঁড়ি”, “কমা”, “প্রশ্নবোধক”, “full stop”, “comma”, “new line”",
         "Say “comma”, “full stop”, “question mark”, “new line”, or Bengali equivalents",
     )
+    val textDeliveryTitle = t("টেক্সট বসানোর পদ্ধতি", "Text Delivery Mode")
     val autoCopyToggle = t("অটো ক্লিপবোর্ড কপি", "Auto-copy to clipboard")
     val autoCopyDesc = t(
         "অন্য অ্যাপে অটো-টাইপ চালু না থাকলেও স্বয়ংক্রিয়ভাবে কপি হয়ে থাকবে",
         "Copies recognized text automatically when auto-type isn't focused",
     )
+    val directOnlyEnableHint = t(
+        "সরাসরি ইনপুট ফিল্ডে লিখতে অটো-টাইপ সেবা (Accessibility) চালু করুন",
+        "Enable Auto-Type (Accessibility) to insert directly into input fields",
+    )
+    val tinyAsrTitle = t("TinyASR অফলাইন ল্যাঙ্গুয়েজ প্যাক", "TinyASR Offline Language Packs")
+    val tinyAsrSubtitle = t(
+        "বাংলা ও ইংরেজি ফাইল একবার ডাউনলোড করে ১০০% ইন্টারনেট ছাড়াই দ্রুত ভয়েস টাইপিং করুন",
+        "Download Bengali & English packs once for 100% offline voice typing",
+    )
+    val tinyAsrEngineTitle = t("স্পিচ ইঞ্জিন", "Speech Engine")
+    val downloadLabel = t("ডাউনলোড", "Download")
+    val cancelLabel = t("বাতিল", "Cancel")
+    val extractingLabel = t("ফাইল প্রস্তুত হচ্ছে…", "Extracting…")
+    val readyLabel = t("প্রস্তুত", "Ready")
+    val vadReadyLabel = t("Silero VAD প্রস্তুত", "Silero VAD ready")
+    val vadAutoDownloadLabel = t("প্রথম প্যাকের সাথে Silero VAD (~2 MB) স্বয়ংক্রিয়ভাবে ডাউনলোড হবে", "Silero VAD (~2 MB) downloads automatically with your first pack")
     val commandSheetTitle = t("ভয়েস কমান্ড তালিকা", "Voice Command Reference")
     val permissionsSectionTitle = t("পারমিশন ও সিস্টেম সেটআপ", "Permissions & Setup")
     val accessibilityInfo = t(

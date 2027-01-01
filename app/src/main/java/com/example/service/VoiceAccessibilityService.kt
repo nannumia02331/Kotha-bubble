@@ -11,7 +11,8 @@ import java.lang.ref.WeakReference
 
 /**
  * Inserts dictated Bengali and English text directly into the currently focused editable field
- * in any app — even while a third-party keyboard is open — without replacing the user's keyboard.
+ * in any app — even while a third-party keyboard is open — without replacing the user's keyboard
+ * and without touching the system clipboard.
  */
 class VoiceAccessibilityService : AccessibilityService() {
 
@@ -25,13 +26,20 @@ class VoiceAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        val source = event.source ?: return
-        if (source.isEditable) {
+        // Ignore events originating from our own package's floating overlay controls
+        val eventPkg = event.packageName?.toString()
+        val source = event.source
+        if (source != null && source.isEditable) {
             lastFocusedEditable = WeakReference(source)
-        } else {
-            val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (focused != null && focused.isEditable) {
-                lastFocusedEditable = WeakReference(focused)
+            return
+        }
+        val activeFocus = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (activeFocus != null && activeFocus.isEditable) {
+            lastFocusedEditable = WeakReference(activeFocus)
+        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && eventPkg != packageName) {
+            val found = rootInActiveWindow?.let { findEditableInTree(it, preferFocused = true) }
+            if (found != null) {
+                lastFocusedEditable = WeakReference(found)
             }
         }
     }
@@ -50,6 +58,7 @@ class VoiceAccessibilityService : AccessibilityService() {
         if (cleaned.isEmpty()) return false
 
         val target = findEditableTarget() ?: return false
+        runCatching { target.refresh() }
 
         val existing = if (target.isShowingHintText) "" else (target.text?.toString().orEmpty())
         val selStart = target.textSelectionStart.takeIf { it in 0..existing.length } ?: existing.length
@@ -70,6 +79,12 @@ class VoiceAccessibilityService : AccessibilityService() {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
         }
+
+        // Ensure focus is requested on the editable field before setting text
+        if (!target.isFocused) {
+            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        }
+
         val success = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         if (success) {
             val newCursor = (before + insertion).length
@@ -78,25 +93,60 @@ class VoiceAccessibilityService : AccessibilityService() {
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, newCursor)
             }
             target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
+            lastFocusedEditable = WeakReference(target)
         }
         return success
     }
 
     private fun findEditableTarget(): AccessibilityNodeInfo? {
-        // Prefer currently focused input in active window
-        val activeFocus = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (activeFocus != null && activeFocus.isEditable) return activeFocus
-
-        // Fallback to any interactive window's focused input
-        for (window in windows.orEmpty()) {
-            val focused = window.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (focused != null && focused.isEditable) return focused
+        // 1. Currently focused input in active window
+        rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { node ->
+            if (node.isEditable && node.isEnabled) return node
         }
 
-        // Last resort: cached editable node
+        // 2. Currently focused input across all interactive windows
+        for (window in windows.orEmpty()) {
+            val root = window.root ?: continue
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable && focused.isEnabled) return focused
+        }
+
+        // 3. Cached last-focused editable node if still alive and editable
         val cached = lastFocusedEditable?.get()
-        if (cached != null && cached.isEditable && cached.refresh()) {
+        if (cached != null && cached.refresh() && cached.isEditable && cached.isEnabled && cached.isVisibleToUser) {
             return cached
+        }
+
+        // 4. Recursive search for a focused editable field (helps Compose/WebView/chat apps)
+        rootInActiveWindow?.let { root ->
+            findEditableInTree(root, preferFocused = true)?.let { return it }
+        }
+        for (window in windows.orEmpty()) {
+            val root = window.root ?: continue
+            findEditableInTree(root, preferFocused = true)?.let { return it }
+        }
+
+        // 5. Fallback: any visible enabled editable field in the active window
+        rootInActiveWindow?.let { root ->
+            findEditableInTree(root, preferFocused = false)?.let { return it }
+        }
+
+        return null
+    }
+
+    private fun findEditableInTree(
+        node: AccessibilityNodeInfo?,
+        preferFocused: Boolean,
+        depth: Int = 0,
+    ): AccessibilityNodeInfo? {
+        if (node == null || depth > 18) return null
+        if (node.isEditable && node.isEnabled && node.isVisibleToUser) {
+            if (!preferFocused || node.isFocused) return node
+        }
+        val childCount = node.childCount
+        for (i in 0 until childCount) {
+            val found = findEditableInTree(node.getChild(i), preferFocused, depth + 1)
+            if (found != null) return found
         }
         return null
     }

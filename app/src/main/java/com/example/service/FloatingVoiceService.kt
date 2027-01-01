@@ -48,6 +48,7 @@ import com.example.core.RecognitionMode
 import com.example.core.RuntimeStatus
 import com.example.core.SpeechLocale
 import com.example.core.SpeechUiState
+import com.example.core.TextDeliveryMode
 import com.example.core.VoiceRecognitionManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -233,9 +234,47 @@ class FloatingVoiceService : Service() {
 
         speechManager.onFinalTranscript = { punctuated, _, locale, modeUsed ->
             _runtimeStatus.value = RuntimeStatus.Idle
-            val inserted = VoiceAccessibilityService.insertText(punctuated)
-            if (!inserted && currentSettings.autoCopyClipboard) {
-                copyToClipboard(punctuated)
+            val isBn = currentSettings.uiLanguage.code == "bn"
+            val deliveryMode = currentSettings.textDeliveryMode
+
+            val (feedback, isError, pillClickAction) = when (deliveryMode) {
+                TextDeliveryMode.DIRECT_ONLY -> {
+                    val inserted = VoiceAccessibilityService.insertText(punctuated)
+                    when {
+                        inserted -> Triple("✓ $punctuated", false, null)
+                        !PermissionHelper.isAccessibilityServiceEnabled(this) -> Triple(
+                            if (isBn) "সরাসরি লিখতে অটো-টাইপ চালু করুন (ট্যাপ)" else "Tap to enable Auto-Type service",
+                            true,
+                            { PermissionHelper.openAccessibilitySettings(this) },
+                        )
+                        else -> Triple(
+                            if (isBn) "কোনো ইনপুট ফিল্ড সিলেক্ট করা নেই (কপি হয়নি)" else "Tap an input field first (not copied)",
+                            true,
+                            null,
+                        )
+                    }
+                }
+                TextDeliveryMode.DIRECT_WITH_FALLBACK -> {
+                    val inserted = VoiceAccessibilityService.insertText(punctuated)
+                    if (inserted) {
+                        Triple("✓ $punctuated", false, null)
+                    } else {
+                        copyToClipboard(punctuated)
+                        Triple(
+                            if (isBn) "কপি হয়েছে: $punctuated" else "Copied: $punctuated",
+                            false,
+                            null,
+                        )
+                    }
+                }
+                TextDeliveryMode.CLIPBOARD_ONLY -> {
+                    copyToClipboard(punctuated)
+                    Triple(
+                        if (isBn) "কপি হয়েছে: $punctuated" else "Copied: $punctuated",
+                        false,
+                        null,
+                    )
+                }
             }
 
             scope.launch {
@@ -247,15 +286,8 @@ class FloatingVoiceService : Service() {
                 )
             }
 
-            val feedback = if (inserted) {
-                "✓ $punctuated"
-            } else if (currentSettings.autoCopyClipboard) {
-                if (currentSettings.speechLocale.isBengali) "কপি হয়েছে: $punctuated" else "Copied: $punctuated"
-            } else {
-                punctuated
-            }
-            if (currentSettings.showTranscriptPill) {
-                showPill(feedback, isError = false, autoHideMs = 2800L)
+            if (currentSettings.showTranscriptPill || isError) {
+                showPill(feedback, isError = isError, autoHideMs = 3200L, onClick = pillClickAction)
             } else {
                 Toast.makeText(this, feedback, Toast.LENGTH_SHORT).show()
             }
@@ -607,7 +639,12 @@ class FloatingVoiceService : Service() {
         }
     }
 
-    private fun showPill(text: String, isError: Boolean, autoHideMs: Long) {
+    private fun showPill(
+        text: String,
+        isError: Boolean,
+        autoHideMs: Long,
+        onClick: (() -> Unit)? = null,
+    ) {
         hidePillRunnable?.let { mainHandler.removeCallbacks(it) }
 
         if (pillRoot == null) {
@@ -653,6 +690,19 @@ class FloatingVoiceService : Service() {
             setColor(if (isError) Color.parseColor("#E6C62828") else Color.parseColor("#E6112023"))
             setStroke(dp(1), Color.parseColor("#55FFFFFF"))
         }
+        container.setOnClickListener(
+            if (onClick != null) {
+                View.OnClickListener {
+                    onClick()
+                    removeOverlaySafely(pillRoot)
+                    pillRoot = null
+                    pillTextView = null
+                    pillParams = null
+                }
+            } else {
+                null
+            },
+        )
         tv.text = text
         repositionPillIfVisible()
 
@@ -764,6 +814,28 @@ class FloatingVoiceService : Service() {
         // Toggle Auto-Punctuation
         addChip(label = "। ?", highlight = currentSettings.autoPunctuation) {
             scope.launch { prefsRepo.update { it.copy(autoPunctuation = !it.autoPunctuation) } }
+        }
+
+        // Toggle Direct Insert Only vs Fallback Copy vs Copy Only
+        val deliveryLabel = when (currentSettings.textDeliveryMode) {
+            TextDeliveryMode.DIRECT_ONLY -> if (isBn) "টাইপ" else "Type"
+            TextDeliveryMode.DIRECT_WITH_FALLBACK -> if (isBn) "টাইপ+" else "Type+"
+            TextDeliveryMode.CLIPBOARD_ONLY -> if (isBn) "কপি" else "Copy"
+        }
+        val nextDelivery = when (currentSettings.textDeliveryMode) {
+            TextDeliveryMode.DIRECT_ONLY -> TextDeliveryMode.DIRECT_WITH_FALLBACK
+            TextDeliveryMode.DIRECT_WITH_FALLBACK -> TextDeliveryMode.CLIPBOARD_ONLY
+            TextDeliveryMode.CLIPBOARD_ONLY -> TextDeliveryMode.DIRECT_ONLY
+        }
+        addChip(label = deliveryLabel, highlight = currentSettings.textDeliveryMode == TextDeliveryMode.DIRECT_ONLY) {
+            scope.launch {
+                prefsRepo.update {
+                    it.copy(
+                        textDeliveryMode = nextDelivery,
+                        autoCopyClipboard = nextDelivery != TextDeliveryMode.DIRECT_ONLY,
+                    )
+                }
+            }
         }
 
         // Open App

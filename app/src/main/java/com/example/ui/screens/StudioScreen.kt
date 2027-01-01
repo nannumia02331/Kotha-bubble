@@ -68,9 +68,13 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.AppStrings
 import com.example.core.BubbleSettings
+import com.example.core.PackDownloadState
 import com.example.core.RecognitionMode
+import com.example.core.SpeechEngine
 import com.example.core.SpeechLocale
 import com.example.core.SpeechUiState
+import com.example.core.TextDeliveryMode
+import com.example.core.TinyAsrPack
 import com.example.ui.PermissionSnapshot
 import com.example.ui.components.BubblePreviewStage
 import com.example.ui.components.WaveformBars
@@ -82,6 +86,7 @@ fun StudioScreen(
     settings: BubbleSettings,
     strings: AppStrings,
     permissions: PermissionSnapshot,
+    tinyAsrPackStates: Map<TinyAsrPack, PackDownloadState>,
     isBubbleRunning: Boolean,
     speechState: SpeechUiState,
     testPadText: String,
@@ -92,12 +97,14 @@ fun StudioScreen(
     onSelectLocale: (SpeechLocale) -> Unit,
     onSelectMode: (RecognitionMode) -> Unit,
     onToggleAutoPunct: () -> Unit,
+    onSelectDeliveryMode: (TextDeliveryMode) -> Unit,
     onTestPadTextChange: (String) -> Unit,
     onToggleInAppMic: () -> Unit,
     onClearTestPad: () -> Unit,
     onCopyTestPad: () -> Unit,
     onRepunctuateTestPad: () -> Unit,
     onOpenCustomizeTab: () -> Unit,
+    onOpenSettingsTab: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isListening = speechState is SpeechUiState.Listening || speechState is SpeechUiState.Starting
@@ -134,14 +141,21 @@ fun StudioScreen(
             )
         }
 
-        // 3. Quick Controls: Language + Offline/Online + Auto Punctuation
+        // 3. Quick Controls: Language + Offline/Online + Auto Punctuation + Text Delivery Mode
         item {
+            val activePack = TinyAsrPack.forLocale(settings.speechLocale)
+            val isActivePackReady = tinyAsrPackStates[activePack] is PackDownloadState.Ready
             QuickSpeechControls(
                 settings = settings,
                 strings = strings,
+                accessibilityEnabled = permissions.accessibilityEnabled,
+                tinyAsrPackReady = isActivePackReady,
                 onSelectLocale = onSelectLocale,
                 onSelectMode = onSelectMode,
                 onToggleAutoPunct = onToggleAutoPunct,
+                onSelectDeliveryMode = onSelectDeliveryMode,
+                onOpenAccessibility = onOpenAccessibility,
+                onOpenSettingsTab = onOpenSettingsTab,
                 modifier = Modifier.widthIn(max = 640.dp),
             )
         }
@@ -451,9 +465,14 @@ private fun PermissionPillCard(
 private fun QuickSpeechControls(
     settings: BubbleSettings,
     strings: AppStrings,
+    accessibilityEnabled: Boolean,
+    tinyAsrPackReady: Boolean,
     onSelectLocale: (SpeechLocale) -> Unit,
     onSelectMode: (RecognitionMode) -> Unit,
     onToggleAutoPunct: () -> Unit,
+    onSelectDeliveryMode: (TextDeliveryMode) -> Unit,
+    onOpenAccessibility: () -> Unit,
+    onOpenSettingsTab: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -530,6 +549,109 @@ private fun QuickSpeechControls(
                     ),
                     modifier = Modifier.testTag("auto_punct_chip"),
                 )
+            }
+
+            // Direct input vs Copy control row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextDeliveryMode.entries.forEach { mode ->
+                    val icon = when (mode) {
+                        TextDeliveryMode.DIRECT_ONLY -> Icons.Rounded.AccessibilityNew
+                        TextDeliveryMode.DIRECT_WITH_FALLBACK -> Icons.Rounded.Sync
+                        TextDeliveryMode.CLIPBOARD_ONLY -> Icons.Rounded.ContentCopy
+                    }
+                    FilterChip(
+                        selected = settings.textDeliveryMode == mode,
+                        onClick = { onSelectDeliveryMode(mode) },
+                        leadingIcon = {
+                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text(
+                                text = if (strings.isBn) mode.shortBn else mode.shortEn,
+                                maxLines = 1,
+                            )
+                        },
+                        modifier = Modifier.testTag("delivery_chip_${mode.key}"),
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = settings.textDeliveryMode == TextDeliveryMode.DIRECT_ONLY && !accessibilityEnabled) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f))
+                        .clickable(onClick = onOpenAccessibility)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AccessibilityNew,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = strings.directOnlyEnableHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = strings.grant,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+            }
+
+            val needsTinyDownload = !tinyAsrPackReady && (
+                settings.speechEngine == SpeechEngine.TINY_ASR ||
+                    settings.recognitionMode == RecognitionMode.OFFLINE
+                )
+            AnimatedVisibility(visible = needsTinyDownload) {
+                val activePack = TinyAsrPack.forLocale(settings.speechLocale)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f))
+                        .clickable(onClick = onOpenSettingsTab)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = if (strings.isBn) {
+                            "${activePack.labelBn} ডাউনলোড করে ১০০% অফলাইন টাইপিং চালু করুন"
+                        } else {
+                            "Download ${activePack.labelEn} for 100% offline typing"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = strings.downloadLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }

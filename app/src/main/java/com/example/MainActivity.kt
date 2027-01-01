@@ -126,6 +126,8 @@ private fun KothaBubbleApp(viewModel: MainViewModel) {
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val isBubbleRunning by viewModel.isBubbleRunning.collectAsStateWithLifecycle()
     val speechState by viewModel.speechState.collectAsStateWithLifecycle()
+    val tinyAsrPackStates by viewModel.tinyAsrPackStates.collectAsStateWithLifecycle()
+    val tinyAsrVadReady by viewModel.tinyAsrVadReady.collectAsStateWithLifecycle()
     val testPadText by viewModel.testPadText.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
@@ -146,6 +148,7 @@ private fun KothaBubbleApp(viewModel: MainViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshPermissions()
+                viewModel.refreshTinyAsrStatus()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -321,6 +324,7 @@ private fun KothaBubbleApp(viewModel: MainViewModel) {
                                 settings = settings,
                                 strings = strings,
                                 permissions = permissions,
+                                tinyAsrPackStates = tinyAsrPackStates,
                                 isBubbleRunning = isBubbleRunning,
                                 speechState = speechState,
                                 testPadText = testPadText,
@@ -331,6 +335,7 @@ private fun KothaBubbleApp(viewModel: MainViewModel) {
                                 onSelectLocale = viewModel::updateSpeechLocale,
                                 onSelectMode = viewModel::updateRecognitionMode,
                                 onToggleAutoPunct = { viewModel.updateAutoPunctuation(!settings.autoPunctuation) },
+                                onSelectDeliveryMode = viewModel::updateTextDeliveryMode,
                                 onTestPadTextChange = viewModel::setTestPadText,
                                 onToggleInAppMic = { requestMicThen { viewModel.toggleInAppListening() } },
                                 onClearTestPad = viewModel::clearTestPad,
@@ -339,6 +344,7 @@ private fun KothaBubbleApp(viewModel: MainViewModel) {
                                 },
                                 onRepunctuateTestPad = viewModel::repunctuateTestPad,
                                 onOpenCustomizeTab = { currentTab = AppTab.BUBBLE },
+                                onOpenSettingsTab = { currentTab = AppTab.SETTINGS },
                             )
 
                             AppTab.BUBBLE -> BubbleCustomizeScreen(
@@ -369,13 +375,19 @@ private fun KothaBubbleApp(viewModel: MainViewModel) {
                                 settings = settings,
                                 strings = strings,
                                 permissions = permissions,
+                                tinyAsrPackStates = tinyAsrPackStates,
+                                tinyAsrVadReady = tinyAsrVadReady,
                                 onUiLanguageChange = viewModel::updateUiLanguage,
                                 onThemeChange = viewModel::updateTheme,
                                 onSpeechLocaleChange = viewModel::updateSpeechLocale,
                                 onModeChange = viewModel::updateRecognitionMode,
+                                onSpeechEngineChange = viewModel::updateSpeechEngine,
+                                onDownloadTinyAsrPack = viewModel::downloadTinyAsrPack,
+                                onCancelTinyAsrDownload = viewModel::cancelTinyAsrDownload,
+                                onDeleteTinyAsrPack = viewModel::deleteTinyAsrPack,
                                 onAutoPunctChange = viewModel::updateAutoPunctuation,
                                 onVoiceCommandsChange = viewModel::updateVoiceCommands,
-                                onAutoCopyChange = viewModel::updateAutoCopy,
+                                onDeliveryModeChange = viewModel::updateTextDeliveryMode,
                                 onRequestMic = { requestMicThen {} },
                                 onOpenOverlay = { PermissionHelper.openOverlaySettings(context) },
                                 onOpenAccessibility = { PermissionHelper.openAccessibilitySettings(context) },

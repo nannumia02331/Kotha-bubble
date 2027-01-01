@@ -22,12 +22,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Sync
@@ -35,6 +39,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -55,9 +61,13 @@ import com.example.core.AppLanguage
 import com.example.core.AppStrings
 import com.example.core.AutoPunctuator
 import com.example.core.BubbleSettings
+import com.example.core.PackDownloadState
 import com.example.core.RecognitionMode
+import com.example.core.SpeechEngine
 import com.example.core.SpeechLocale
+import com.example.core.TextDeliveryMode
 import com.example.core.ThemePreference
+import com.example.core.TinyAsrPack
 import com.example.ui.PermissionSnapshot
 import com.example.ui.theme.SuccessGreen
 
@@ -66,13 +76,19 @@ fun SettingsScreen(
     settings: BubbleSettings,
     strings: AppStrings,
     permissions: PermissionSnapshot,
+    tinyAsrPackStates: Map<TinyAsrPack, PackDownloadState>,
+    tinyAsrVadReady: Boolean,
     onUiLanguageChange: (AppLanguage) -> Unit,
     onThemeChange: (ThemePreference) -> Unit,
     onSpeechLocaleChange: (SpeechLocale) -> Unit,
     onModeChange: (RecognitionMode) -> Unit,
+    onSpeechEngineChange: (SpeechEngine) -> Unit,
+    onDownloadTinyAsrPack: (TinyAsrPack) -> Unit,
+    onCancelTinyAsrDownload: (TinyAsrPack) -> Unit,
+    onDeleteTinyAsrPack: (TinyAsrPack) -> Unit,
     onAutoPunctChange: (Boolean) -> Unit,
     onVoiceCommandsChange: (Boolean) -> Unit,
-    onAutoCopyChange: (Boolean) -> Unit,
+    onDeliveryModeChange: (TextDeliveryMode) -> Unit,
     onRequestMic: () -> Unit,
     onOpenOverlay: () -> Unit,
     onOpenAccessibility: () -> Unit,
@@ -187,6 +203,99 @@ fun SettingsScreen(
                         modifier = Modifier.padding(12.dp),
                     )
                 }
+            }
+        }
+
+        // TinyASR Offline Language Packs & Engine Selector
+        item {
+            SettingsCard(
+                title = strings.tinyAsrTitle,
+                modifier = Modifier.widthIn(max = 640.dp),
+            ) {
+                Text(
+                    text = strings.tinyAsrSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Text(
+                    text = strings.tinyAsrEngineTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                SpeechEngine.entries.forEach { engine ->
+                    val selected = settings.speechEngine == engine
+                    Surface(
+                        onClick = { onSpeechEngineChange(engine) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("engine_option_${engine.key}"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = when (engine) {
+                                    SpeechEngine.TINY_ASR -> Icons.Rounded.Memory
+                                    SpeechEngine.AUTO_SMART -> Icons.Rounded.Sync
+                                    SpeechEngine.ANDROID_NATIVE -> Icons.Rounded.Mic
+                                },
+                                contentDescription = null,
+                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (strings.isBn) engine.labelBn else engine.labelEn,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = if (strings.isBn) engine.descBn else engine.descEn,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                TinyAsrPack.entries.forEach { pack ->
+                    val state = tinyAsrPackStates[pack] ?: PackDownloadState.NotDownloaded
+                    TinyAsrPackCard(
+                        pack = pack,
+                        state = state,
+                        strings = strings,
+                        onDownload = { onDownloadTinyAsrPack(pack) },
+                        onCancel = { onCancelTinyAsrDownload(pack) },
+                        onDelete = { onDeleteTinyAsrPack(pack) },
+                    )
+                }
+
+                Text(
+                    text = if (tinyAsrVadReady) "✓ ${strings.vadReadyLabel}" else strings.vadAutoDownloadLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (tinyAsrVadReady) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
@@ -318,6 +427,68 @@ fun SettingsScreen(
             }
         }
 
+        // Text Delivery Mode (Direct Input Only vs Fallback Copy vs Copy Only)
+        item {
+            SettingsCard(
+                title = strings.textDeliveryTitle,
+                modifier = Modifier.widthIn(max = 640.dp),
+            ) {
+                TextDeliveryMode.entries.forEach { mode ->
+                    val selected = settings.textDeliveryMode == mode
+                    val icon = when (mode) {
+                        TextDeliveryMode.DIRECT_ONLY -> Icons.Rounded.AccessibilityNew
+                        TextDeliveryMode.DIRECT_WITH_FALLBACK -> Icons.Rounded.Sync
+                        TextDeliveryMode.CLIPBOARD_ONLY -> Icons.Rounded.ContentCopy
+                    }
+                    Surface(
+                        onClick = { onDeliveryModeChange(mode) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_delivery_${mode.key}"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (strings.isBn) mode.labelBn else mode.labelEn,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = if (strings.isBn) mode.descBn else mode.descEn,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Auto Punctuation & Spoken Commands
         item {
             SettingsCard(
@@ -337,13 +508,6 @@ fun SettingsScreen(
                     checked = settings.voicePunctuationCommands,
                     onCheckedChange = onVoiceCommandsChange,
                     testTag = "switch_voice_commands",
-                )
-                SwitchRow(
-                    title = strings.autoCopyToggle,
-                    subtitle = strings.autoCopyDesc,
-                    checked = settings.autoCopyClipboard,
-                    onCheckedChange = onAutoCopyChange,
-                    testTag = "switch_auto_copy",
                 )
 
                 Row(
@@ -484,6 +648,131 @@ private fun PermissionRow(
                     .testTag(testTag),
             ) {
                 Text(strings.grant, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TinyAsrPackCard(
+    pack: TinyAsrPack,
+    state: PackDownloadState,
+    strings: AppStrings,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("tinyasr_pack_${pack.id}"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (state is PackDownloadState.Ready) SuccessGreen.copy(alpha = 0.5f)
+            else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = if (strings.isBn) pack.labelBn else pack.labelEn,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = when (state) {
+                            is PackDownloadState.Ready -> {
+                                val mb = state.sizeBytes / (1024f * 1024f)
+                                "${strings.readyLabel} · ${"%.1f".format(mb)} MB"
+                            }
+                            is PackDownloadState.Extracting -> strings.extractingLabel
+                            is PackDownloadState.Downloading -> {
+                                val dlMb = state.downloadedBytes / (1024f * 1024f)
+                                val totMb = state.totalBytes / (1024f * 1024f)
+                                "${"%.1f".format(dlMb)} / ${"%.1f".format(totMb)} MB (${(state.progress * 100).toInt()}%)"
+                            }
+                            is PackDownloadState.Error -> if (strings.isBn) state.messageBn else state.messageEn
+                            PackDownloadState.NotDownloaded -> if (strings.isBn) pack.descBn else pack.descEn
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when (state) {
+                            is PackDownloadState.Ready -> SuccessGreen
+                            is PackDownloadState.Error -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+
+                when (state) {
+                    is PackDownloadState.NotDownloaded, is PackDownloadState.Error -> {
+                        Button(
+                            onClick = onDownload,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("download_tinyasr_${pack.id}"),
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.downloadLabel, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    is PackDownloadState.Downloading -> {
+                        IconButton(
+                            onClick = onCancel,
+                            modifier = Modifier.testTag("cancel_tinyasr_${pack.id}"),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = strings.cancelLabel)
+                        }
+                    }
+                    is PackDownloadState.Extracting -> Unit
+                    is PackDownloadState.Ready -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = strings.readyLabel,
+                                tint = SuccessGreen,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            IconButton(
+                                onClick = onDelete,
+                                modifier = Modifier.testTag("delete_tinyasr_${pack.id}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = strings.clearText,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state is PackDownloadState.Downloading) {
+                LinearProgressIndicator(
+                    progress = { state.progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp)),
+                )
+            } else if (state is PackDownloadState.Extracting) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp)),
+                )
             }
         }
     }

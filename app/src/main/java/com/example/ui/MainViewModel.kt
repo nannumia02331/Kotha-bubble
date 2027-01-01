@@ -15,11 +15,16 @@ import com.example.core.BubbleSettings
 import com.example.core.BubbleThemeColor
 import com.example.core.CustomIconStorage
 import com.example.core.DictationEntry
+import com.example.core.PackDownloadState
 import com.example.core.RecognitionMode
 import com.example.core.RuntimeStatus
+import com.example.core.SpeechEngine
 import com.example.core.SpeechLocale
 import com.example.core.SpeechUiState
+import com.example.core.TextDeliveryMode
 import com.example.core.ThemePreference
+import com.example.core.TinyAsrModelManager
+import com.example.core.TinyAsrPack
 import com.example.core.VoiceRecognitionManager
 import com.example.service.FloatingVoiceService
 import com.example.service.PermissionHelper
@@ -57,6 +62,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val overlayRuntimeStatus: StateFlow<RuntimeStatus> = FloatingVoiceService.runtimeStatus
     val accessibilityConnected: StateFlow<Boolean> = VoiceAccessibilityService.isConnected
     val speechState: StateFlow<SpeechUiState> = speechManager.state
+    val tinyAsrPackStates: StateFlow<Map<TinyAsrPack, PackDownloadState>> = TinyAsrModelManager.packStates
+    val tinyAsrVadReady: StateFlow<Boolean> = TinyAsrModelManager.vadReady
 
     private val _permissions = MutableStateFlow(readPermissionSnapshot())
     val permissions: StateFlow<PermissionSnapshot> = _permissions.asStateFlow()
@@ -231,6 +238,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.update { it.copy(recognitionMode = mode) } }
     }
 
+    fun updateSpeechEngine(engine: SpeechEngine) {
+        viewModelScope.launch { prefsRepo.update { it.copy(speechEngine = engine) } }
+    }
+
+    fun downloadTinyAsrPack(pack: TinyAsrPack) {
+        TinyAsrModelManager.downloadPack(appContext, pack)
+    }
+
+    fun cancelTinyAsrDownload(pack: TinyAsrPack) {
+        TinyAsrModelManager.cancelDownload(pack)
+    }
+
+    fun deleteTinyAsrPack(pack: TinyAsrPack) {
+        TinyAsrModelManager.deletePack(appContext, pack)
+    }
+
+    fun refreshTinyAsrStatus() {
+        TinyAsrModelManager.refreshStatus(appContext)
+    }
+
     fun updateAutoPunctuation(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.update { it.copy(autoPunctuation = enabled) } }
     }
@@ -239,8 +266,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.update { it.copy(voicePunctuationCommands = enabled) } }
     }
 
+    fun updateTextDeliveryMode(mode: TextDeliveryMode) {
+        viewModelScope.launch {
+            prefsRepo.update {
+                it.copy(
+                    textDeliveryMode = mode,
+                    autoCopyClipboard = mode != TextDeliveryMode.DIRECT_ONLY,
+                )
+            }
+        }
+    }
+
     fun updateAutoCopy(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.update { it.copy(autoCopyClipboard = enabled) } }
+        viewModelScope.launch {
+            val mode = if (enabled) TextDeliveryMode.DIRECT_WITH_FALLBACK else TextDeliveryMode.DIRECT_ONLY
+            prefsRepo.update {
+                it.copy(
+                    textDeliveryMode = mode,
+                    autoCopyClipboard = enabled,
+                )
+            }
+        }
     }
 
     fun updateSnapToEdge(enabled: Boolean) {
