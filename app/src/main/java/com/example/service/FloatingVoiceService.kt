@@ -538,8 +538,9 @@ class FloatingVoiceService : Service() {
         val badge = langBadgeView ?: return
         val params = bubbleParams ?: return
 
-        val bubblePx = dp(settings.bubbleSizeDp.toInt())
-        val containerPx = bubblePx + dp(24)
+        val isTiny = settings.bubbleSizeDp < 38f
+        val bubblePx = dp(settings.bubbleSizeDp.toInt().coerceIn(28, 96))
+        val containerPx = maxOf(dp(48), bubblePx + dp(24))
 
         params.width = containerPx
         params.height = containerPx
@@ -567,7 +568,7 @@ class FloatingVoiceService : Service() {
         circle.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(activeBgColor)
-            setStroke(dp(2), ringColor)
+            setStroke(if (isTiny) dp(1).coerceAtLeast(1) else dp(2), ringColor)
         }
         halo.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -590,7 +591,7 @@ class FloatingVoiceService : Service() {
             icon.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
             icon.background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
         } else {
-            val pad = (bubblePx * 0.25f).toInt()
+            val pad = (bubblePx * if (isTiny) 0.22f else 0.25f).toInt()
             icon.setImageResource(
                 if (listening) R.drawable.ic_bubble_wave else settings.iconStyle.drawableRes,
             )
@@ -603,6 +604,13 @@ class FloatingVoiceService : Service() {
         circle.alpha = if (listening) 1f else settings.bubbleOpacity.coerceIn(0.25f, 1.0f)
         badge.visibility = if (settings.showLanguageBadge) View.VISIBLE else View.GONE
         badge.text = settings.speechLocale.shortBadge
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTiny) 7.5f else 9f)
+        badge.setPadding(
+            if (isTiny) dp(3) else dp(4),
+            if (isTiny) 0 else dp(1),
+            if (isTiny) dp(3) else dp(4),
+            if (isTiny) 0 else dp(1),
+        )
         badge.alpha = if (listening) 1f else settings.bubbleOpacity.coerceIn(0.4f, 1.0f)
 
         runCatching { windowManager.updateViewLayout(root, params) }

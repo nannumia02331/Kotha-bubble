@@ -185,7 +185,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateBubbleSize(sizeDp: Float) {
-        viewModelScope.launch { prefsRepo.update { it.copy(bubbleSizeDp = sizeDp.coerceIn(44f, 96f)) } }
+        viewModelScope.launch { prefsRepo.update { it.copy(bubbleSizeDp = sizeDp.coerceIn(28f, 96f)) } }
     }
 
     fun updateBubbleOpacity(opacity: Float) {

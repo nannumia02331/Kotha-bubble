@@ -342,20 +342,21 @@ fun BubblePreviewStage(
 
                     // Corner language badge
                     if (settings.showLanguageBadge) {
+                        val isTiny = settings.bubbleSizeDp < 38f
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .offset(x = 3.dp, y = 2.dp)
+                                .offset(x = if (isTiny) 5.dp else 3.dp, y = if (isTiny) 4.dp else 2.dp)
                                 .alpha(settings.bubbleOpacity.coerceAtLeast(0.55f))
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color(0xFF102024))
                                 .border(1.dp, Color.White, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                .padding(horizontal = if (isTiny) 3.dp else 4.dp, vertical = if (isTiny) 0.dp else 1.dp),
                         ) {
                             Text(
                                 text = settings.speechLocale.shortBadge,
                                 color = Color.White,
-                                fontSize = 9.sp,
+                                fontSize = if (isTiny) 7.sp else 9.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                         }

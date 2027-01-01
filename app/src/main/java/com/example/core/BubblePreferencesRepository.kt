@@ -53,7 +53,7 @@ class BubblePreferencesRepository(private val context: Context) {
             },
             themePreference = ThemePreference.entries.firstOrNull { it.key == prefs[Keys.THEME_PREF] }
                 ?: ThemePreference.SYSTEM,
-            bubbleSizeDp = (prefs[Keys.BUBBLE_SIZE] ?: 62f).coerceIn(44f, 96f),
+            bubbleSizeDp = (prefs[Keys.BUBBLE_SIZE] ?: 62f).coerceIn(28f, 96f),
             bubbleOpacity = (prefs[Keys.BUBBLE_OPACITY] ?: 0.92f).coerceIn(0.25f, 1.0f),
             iconStyle = BubbleIconStyle.fromKey(prefs[Keys.ICON_STYLE]),
             customIconPath = prefs[Keys.CUSTOM_ICON_PATH]?.takeIf { it.isNotBlank() },
@@ -89,7 +89,7 @@ class BubblePreferencesRepository(private val context: Context) {
                 },
                 themePreference = ThemePreference.entries.firstOrNull { it.key == prefs[Keys.THEME_PREF] }
                     ?: ThemePreference.SYSTEM,
-                bubbleSizeDp = (prefs[Keys.BUBBLE_SIZE] ?: 62f).coerceIn(44f, 96f),
+                bubbleSizeDp = (prefs[Keys.BUBBLE_SIZE] ?: 62f).coerceIn(28f, 96f),
                 bubbleOpacity = (prefs[Keys.BUBBLE_OPACITY] ?: 0.92f).coerceIn(0.25f, 1.0f),
                 iconStyle = BubbleIconStyle.fromKey(prefs[Keys.ICON_STYLE]),
                 customIconPath = prefs[Keys.CUSTOM_ICON_PATH]?.takeIf { it.isNotBlank() },
@@ -111,7 +111,7 @@ class BubblePreferencesRepository(private val context: Context) {
             val next = transform(current)
             prefs[Keys.UI_LANGUAGE] = next.uiLanguage.code
             prefs[Keys.THEME_PREF] = next.themePreference.key
-            prefs[Keys.BUBBLE_SIZE] = next.bubbleSizeDp.coerceIn(44f, 96f)
+            prefs[Keys.BUBBLE_SIZE] = next.bubbleSizeDp.coerceIn(28f, 96f)
             prefs[Keys.BUBBLE_OPACITY] = next.bubbleOpacity.coerceIn(0.25f, 1.0f)
             prefs[Keys.ICON_STYLE] = next.iconStyle.key
             if (next.customIconPath.isNullOrBlank()) {

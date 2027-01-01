@@ -120,7 +120,7 @@ fun BubbleCustomizeScreen(
                         Slider(
                             value = settings.bubbleSizeDp,
                             onValueChange = onSizeChange,
-                            valueRange = 44f..96f,
+                            valueRange = 28f..96f,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("bubble_size_slider"),
@@ -129,7 +129,7 @@ fun BubbleCustomizeScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("44 dp", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("28 dp", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("96 dp", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
