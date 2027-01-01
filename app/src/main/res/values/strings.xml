@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Kotha Bubble</string>
+    <string name="accessibility_service_label">Kotha Bubble Auto-Type</string>
+    <string name="accessibility_service_description">Allows the Kotha Bubble floating voice button to insert your spoken Bengali and English text directly into the currently focused text box, even while another keyboard is open. No screen content is uploaded or stored externally.</string>
+    <string name="notification_channel_name">Floating Voice Bubble</string>
+    <string name="notification_channel_description">Shows when the Kotha Bubble floating voice typing button is active.</string>
+    <string name="notification_title">Kotha Bubble is active</string>
+    <string name="notification_text">Tap the floating bubble to speak in Bengali or English.</string>
+    <string name="notification_action_stop">Hide Bubble</string>
+</resources>

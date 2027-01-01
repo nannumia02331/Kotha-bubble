@@ -1,0 +1,6 @@
+{
+  "name": "Kotha Bubble",
+  "description": "Floating Bengali and English voice typing bubble with native speech recognition, offline/online modes, auto punctuation, and customizable icons.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
