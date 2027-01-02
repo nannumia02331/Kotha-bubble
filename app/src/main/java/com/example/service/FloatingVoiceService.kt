@@ -257,8 +257,14 @@ class FloatingVoiceService : Service() {
                                 true,
                                 { PermissionHelper.openAccessibilitySettings(this) },
                             )
+                            !VoiceAccessibilityService.isConnected.value &&
+                                !KothaVoiceImeService.isInputActive.value -> Triple(
+                                if (isBn) "অটো-টাইপ সংযোগ বিচ্ছিন্ন — বন্ধ করে আবার চালু করুন" else "Auto-Type disconnected — toggle Off/On in Settings",
+                                true,
+                                { PermissionHelper.openAccessibilitySettings(this) },
+                            )
                             else -> Triple(
-                                if (isBn) "কার্সার রাখুন বা কীবোর্ড ব্রিজ বেছে নিন" else "Tap a text box or pick Voice Bridge",
+                                if (isBn) "ইনপুট বক্সে কার্সার রেখে আবার বলুন" else "Place cursor in a text box and retry",
                                 true,
                                 { PermissionHelper.showInputMethodPicker(this) },
                             )

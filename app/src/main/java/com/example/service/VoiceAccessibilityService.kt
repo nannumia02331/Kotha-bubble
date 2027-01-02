@@ -17,12 +17,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
 
 /**
- * Inserts dictated Bengali and English text directly into the currently focused editable field
- * in any app — even while a third-party keyboard is open — without replacing the user's keyboard.
+ * Inserts dictated Bengali and English text directly into whichever input box currently holds
+ * the cursor — even while another keyboard (Gboard, Ridmik, Samsung, etc.) is open — without
+ * needing the Voice Bridge IME enabled.
  *
- * Uses ACTION_SET_TEXT first (zero clipboard access). For rich/custom/WebView editors that reject
- * ACTION_SET_TEXT (e.g., Chrome, Docs, Word, Notion, Flutter/React Native inputs), falls back to
- * ACTION_PASTE with automatic save-and-restore of the user's original clipboard content.
+ * Strategy:
+ * 1. Collect an ordered, deduplicated list of candidate nodes (preferring live FOCUS_INPUT
+ *    editable nodes, nodes with an active cursor selection, cached last-focused editable,
+ *    and visible editable nodes across all app windows).
+ * 2. Never stop early on a non-editable container (like WebView/FrameLayout/AndroidComposeView);
+ *    descend into its editable children first.
+ * 3. Compute insertion text per candidate node (respecting hint text and cursor position).
+ * 4. Try ACTION_SET_TEXT first (zero clipboard access). If rejected, fall back to ACTION_PASTE
+ *    on non-password fields while saving and restoring the user's previous clipboard content.
  */
 class VoiceAccessibilityService : AccessibilityService() {
 
@@ -30,6 +37,7 @@ class VoiceAccessibilityService : AccessibilityService() {
     private var lastFocusedEditable: WeakReference<AccessibilityNodeInfo>? = null
 
     private var savedClipBeforeTempPaste: ClipData? = null
+    private var lastTempPasteText: String? = null
     private var hasSavedClip = false
     private var restoreClipRunnable: Runnable? = null
 
@@ -43,7 +51,7 @@ class VoiceAccessibilityService : AccessibilityService() {
         if (event == null) return
         val source = runCatching { event.source }.getOrNull()
 
-        // Ignore our own floating overlay bubble/pill/menu, while still allowing typing into our Test Pad activity
+        // Ignore our own floating overlay bubble/pill/menu and soft keyboard windows
         if (source != null) {
             val winType = runCatching { source.window?.type }.getOrNull()
             if (winType == AccessibilityWindowInfo.TYPE_SYSTEM ||
@@ -57,9 +65,10 @@ class VoiceAccessibilityService : AccessibilityService() {
                 return
             }
             if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
-                event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
+                event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
             ) {
-                val nested = findEditableInTree(source, preferFocused = true, depth = 0)
+                val nested = findEditableInTree(source, preferCursorOrFocus = true)
                 if (nested != null) {
                     lastFocusedEditable = WeakReference(nested)
                     return
@@ -68,10 +77,26 @@ class VoiceAccessibilityService : AccessibilityService() {
         }
 
         val activeFocus = runCatching { rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-        if (activeFocus != null && isEditableCandidate(activeFocus)) {
-            lastFocusedEditable = WeakReference(activeFocus)
-        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val found = runCatching { rootInActiveWindow?.let { findEditableInTree(it, preferFocused = true) } }.getOrNull()
+        if (activeFocus != null) {
+            if (isEditableCandidate(activeFocus)) {
+                lastFocusedEditable = WeakReference(activeFocus)
+                return
+            }
+            val nested = findEditableInTree(activeFocus, preferCursorOrFocus = true)
+                ?: findEditableInTree(activeFocus, preferCursorOrFocus = false)
+            if (nested != null) {
+                lastFocusedEditable = WeakReference(nested)
+                return
+            }
+        }
+
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val found = runCatching {
+                rootInActiveWindow?.let {
+                    findEditableInTree(it, preferCursorOrFocus = true)
+                        ?: findEditableInTree(it, preferCursorOrFocus = false)
+                }
+            }.getOrNull()
             if (found != null) {
                 lastFocusedEditable = WeakReference(found)
             }
@@ -95,27 +120,66 @@ class VoiceAccessibilityService : AccessibilityService() {
         val cleaned = textToInsert.trim()
         if (cleaned.isEmpty()) return false
 
-        val target = findEditableTarget() ?: return false
-        runCatching { target.refresh() }
+        val candidates = findEditableCandidates()
+        if (candidates.isEmpty()) return false
 
-        val rawText = target.text?.toString().orEmpty()
+        for (candidate in candidates) {
+            if (tryInsertIntoNode(candidate, cleaned)) {
+                lastFocusedEditable = WeakReference(candidate)
+                return true
+            }
+
+            // For WebView / custom wrappers, try up to 2 ancestor nodes as well
+            var parentNode = runCatching { candidate.parent }.getOrNull()
+            var hops = 0
+            while (parentNode != null && hops < 2) {
+                if (tryInsertIntoNode(parentNode, cleaned)) {
+                    lastFocusedEditable = WeakReference(parentNode)
+                    return true
+                }
+                parentNode = runCatching { parentNode.parent }.getOrNull()
+                hops++
+            }
+        }
+
+        // Last-ditch retry: ask the top candidate to take focus and retry ACTION_SET_TEXT once
+        val top = candidates.first()
+        if (runCatching { top.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }.getOrDefault(false)) {
+            if (tryInsertIntoNode(top, cleaned)) {
+                lastFocusedEditable = WeakReference(top)
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private fun tryInsertIntoNode(node: AccessibilityNodeInfo, cleaned: String): Boolean {
+        runCatching { node.refresh() }
+
+        val rawText = runCatching { node.text?.toString().orEmpty() }.getOrDefault("")
         val hintText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            target.hintText?.toString().orEmpty()
+            runCatching { node.hintText?.toString().orEmpty() }.getOrDefault("")
         } else {
             ""
         }
-        val existing = if (target.isShowingHintText || (hintText.isNotEmpty() && rawText == hintText)) {
+        val isShowingHint = runCatching { node.isShowingHintText }.getOrDefault(false)
+        val existing = if (isShowingHint || (hintText.isNotEmpty() && rawText == hintText)) {
             ""
         } else {
             rawText
         }
 
-        val selStart = target.textSelectionStart.takeIf { it in 0..existing.length } ?: existing.length
-        val selEnd = target.textSelectionEnd.takeIf { it in selStart..existing.length } ?: selStart
+        val rawSelStart = runCatching { node.textSelectionStart }.getOrDefault(-1)
+        val rawSelEnd = runCatching { node.textSelectionEnd }.getOrDefault(-1)
+        val selStart = rawSelStart.takeIf { it in 0..existing.length } ?: existing.length
+        val selEnd = rawSelEnd.takeIf { it in selStart..existing.length } ?: selStart
 
         val before = existing.substring(0, selStart)
         val after = existing.substring(selEnd)
-        val needsLeadingSpace = before.isNotEmpty() && !before.last().isWhitespace() && !cleaned.first().isPunctuationMark()
+        val needsLeadingSpace = before.isNotEmpty() &&
+            !before.last().isWhitespace() &&
+            !cleaned.first().isPunctuationMark()
         val needsTrailingSpace = after.isNotEmpty() && !after.first().isWhitespace()
 
         val insertion = buildString {
@@ -124,45 +188,6 @@ class VoiceAccessibilityService : AccessibilityService() {
             if (needsTrailingSpace) append(' ')
         }
 
-        // 1. Primary path: try target node (and up to 2 parents for WebView/custom wrappers)
-        if (trySetTextOrPaste(target, before, insertion, after)) {
-            lastFocusedEditable = WeakReference(target)
-            return true
-        }
-
-        // Try parent wrapper nodes (common in WebView, Compose, React Native, Google Docs)
-        var parentNode = runCatching { target.parent }.getOrNull()
-        var hops = 0
-        while (parentNode != null && hops < 2) {
-            if (trySetTextOrPaste(parentNode, before, insertion, after)) {
-                lastFocusedEditable = WeakReference(parentNode)
-                return true
-            }
-            parentNode = runCatching { parentNode.parent }.getOrNull()
-            hops++
-        }
-
-        // 3. Final retry: request input focus and try ACTION_SET_TEXT once more
-        if (runCatching { target.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }.getOrDefault(false)) {
-            val updated = before + insertion + after
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
-            }
-            if (runCatching { target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)) {
-                lastFocusedEditable = WeakReference(target)
-                return true
-            }
-        }
-
-        return false
-    }
-
-    private fun trySetTextOrPaste(
-        node: AccessibilityNodeInfo,
-        before: String,
-        insertion: String,
-        after: String,
-    ): Boolean {
         val actions = runCatching { node.actionList }.getOrDefault(emptyList())
         val supportsSetText = actions.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
         val supportsPaste = actions.any { it.id == AccessibilityNodeInfo.ACTION_PASTE }
@@ -205,12 +230,13 @@ class VoiceAccessibilityService : AccessibilityService() {
                 savedClipBeforeTempPaste = runCatching { cm.primaryClip }.getOrNull()
                 hasSavedClip = true
             }
+            lastTempPasteText = text
             cm.setPrimaryClip(ClipData.newPlainText("Kotha Bubble", text))
             val pasted = runCatching {
                 target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             }.getOrDefault(false)
 
-            val delayMs = if (pasted) 280L else 0L
+            val delayMs = if (pasted) 450L else 0L
             val r = Runnable { restoreClipboardNow() }
             restoreClipRunnable = r
             if (delayMs > 0L) {
@@ -228,10 +254,19 @@ class VoiceAccessibilityService : AccessibilityService() {
     private fun restoreClipboardNow() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val prev = savedClipBeforeTempPaste
+        val tempText = lastTempPasteText
         hasSavedClip = false
         savedClipBeforeTempPaste = null
+        lastTempPasteText = null
         restoreClipRunnable = null
         if (cm == null) return
+
+        // Only restore if the user didn't intentionally copy something else in the meantime
+        val currentText = runCatching { cm.primaryClip?.getItemAt(0)?.text?.toString() }.getOrNull()
+        if (tempText != null && currentText != null && currentText != tempText) {
+            return
+        }
+
         runCatching {
             if (prev != null) {
                 cm.setPrimaryClip(prev)
@@ -243,19 +278,21 @@ class VoiceAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun findEditableTarget(): AccessibilityNodeInfo? {
+    private fun findEditableCandidates(): List<AccessibilityNodeInfo> {
+        val ordered = mutableListOf<AccessibilityNodeInfo>()
+        val rawFallbackContainers = mutableListOf<AccessibilityNodeInfo>()
+
+        fun addUnique(node: AccessibilityNodeInfo?, list: MutableList<AccessibilityNodeInfo> = ordered) {
+            if (node == null) return
+            if (list.none { runCatching { it == node }.getOrDefault(false) }) {
+                list.add(node)
+            }
+        }
+
         val isKeyboardOpen = runCatching {
             windows.orEmpty().any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
         }.getOrDefault(false)
 
-        // 1. Currently focused input in active window (accept even custom non-editable nodes when keyboard is open)
-        runCatching { rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()?.let { node ->
-            if (isEditableCandidate(node) || (isKeyboardOpen && runCatching { node.isEnabled }.getOrDefault(false))) {
-                return node
-            }
-        }
-
-        // 2. Currently focused input across interactive app windows (skip keyboard & floating overlay windows)
         val appWindows = runCatching {
             windows.orEmpty()
                 .filter {
@@ -266,11 +303,33 @@ class VoiceAccessibilityService : AccessibilityService() {
                 .sortedByDescending { (if (it.isActive) 2 else 0) + (if (it.isFocused) 1 else 0) }
         }.getOrDefault(emptyList())
 
+        val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
+
+        // 1. Live FOCUS_INPUT in active window (descend into children if it's a container!)
+        runCatching { activeRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()?.let { node ->
+            if (isEditableCandidate(node)) {
+                addUnique(node)
+            } else {
+                addUnique(findEditableInTree(node, preferCursorOrFocus = true))
+                addUnique(findEditableInTree(node, preferCursorOrFocus = false))
+                if (isKeyboardOpen && runCatching { node.isEnabled }.getOrDefault(false)) {
+                    addUnique(node, rawFallbackContainers)
+                }
+            }
+        }
+
+        // 2. Live FOCUS_INPUT across interactive app windows
         for (window in appWindows) {
             val root = runCatching { window.root }.getOrNull() ?: continue
-            val focused = runCatching { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-            if (focused != null && (isEditableCandidate(focused) || (isKeyboardOpen && runCatching { focused.isEnabled }.getOrDefault(false)))) {
-                return focused
+            val focused = runCatching { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: continue
+            if (isEditableCandidate(focused)) {
+                addUnique(focused)
+            } else {
+                addUnique(findEditableInTree(focused, preferCursorOrFocus = true))
+                addUnique(findEditableInTree(focused, preferCursorOrFocus = false))
+                if (isKeyboardOpen && runCatching { focused.isEnabled }.getOrDefault(false)) {
+                    addUnique(focused, rawFallbackContainers)
+                }
             }
         }
 
@@ -281,28 +340,27 @@ class VoiceAccessibilityService : AccessibilityService() {
             isEditableCandidate(cached) &&
             runCatching { cached.isVisibleToUser }.getOrDefault(false)
         ) {
-            return cached
+            addUnique(cached)
         }
 
-        // 4. Recursive search for a focused editable field (helps Compose/WebView/Flutter/chat apps)
-        runCatching { rootInActiveWindow }.getOrNull()?.let { root ->
-            findEditableInTree(root, preferFocused = true)?.let { return it }
-        }
+        // 4. Recursive search for any visible editable node with active cursor or focus
+        activeRoot?.let { addUnique(findEditableInTree(it, preferCursorOrFocus = true)) }
         for (window in appWindows) {
             val root = runCatching { window.root }.getOrNull() ?: continue
-            findEditableInTree(root, preferFocused = true)?.let { return it }
+            addUnique(findEditableInTree(root, preferCursorOrFocus = true))
         }
 
-        // 5. Fallback: any visible enabled editable field in the active window or top app window
-        runCatching { rootInActiveWindow }.getOrNull()?.let { root ->
-            findEditableInTree(root, preferFocused = false)?.let { return it }
-        }
+        // 5. Fallback: any visible editable node in active window or top app windows
+        activeRoot?.let { addUnique(findEditableInTree(it, preferCursorOrFocus = false)) }
         for (window in appWindows) {
             val root = runCatching { window.root }.getOrNull() ?: continue
-            findEditableInTree(root, preferFocused = false)?.let { return it }
+            addUnique(findEditableInTree(root, preferCursorOrFocus = false))
         }
 
-        return null
+        // 6. Very last resort: raw FOCUS_INPUT container when keyboard is visible
+        rawFallbackContainers.forEach { addUnique(it) }
+
+        return ordered
     }
 
     private fun isEditableCandidate(node: AccessibilityNodeInfo): Boolean {
@@ -324,18 +382,21 @@ class VoiceAccessibilityService : AccessibilityService() {
 
     private fun findEditableInTree(
         node: AccessibilityNodeInfo?,
-        preferFocused: Boolean,
+        preferCursorOrFocus: Boolean,
         depth: Int = 0,
     ): AccessibilityNodeInfo? {
-        if (node == null || depth > 22) return null
+        if (node == null || depth > 24) return null
         val isVisible = runCatching { node.isVisibleToUser }.getOrDefault(false)
         if (isVisible && isEditableCandidate(node)) {
-            if (!preferFocused || runCatching { node.isFocused }.getOrDefault(false)) return node
+            if (!preferCursorOrFocus) return node
+            val isFocused = runCatching { node.isFocused }.getOrDefault(false)
+            val hasCursor = runCatching { node.textSelectionStart >= 0 }.getOrDefault(false)
+            if (isFocused || hasCursor) return node
         }
         val childCount = runCatching { node.childCount }.getOrDefault(0)
         for (i in 0 until childCount) {
             val child = runCatching { node.getChild(i) }.getOrNull()
-            val found = findEditableInTree(child, preferFocused, depth + 1)
+            val found = findEditableInTree(child, preferCursorOrFocus, depth + 1)
             if (found != null) return found
         }
         return null
