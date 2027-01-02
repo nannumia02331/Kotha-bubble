@@ -146,11 +146,21 @@ jobs:
             sed -i "s/versionName = \"[^\"]*\"/versionName = \"${CUSTOM_VERSION_NAME}\"/" app/build.gradle.kts
           fi
 
+      - name: Restore cached persistent Debug keystore (fallback when secret/file absent)
+        id: debug_cache
+        if: steps.meta.outputs.build_type == 'debug'
+        uses: actions/cache/restore@v4
+        with:
+          path: .ci-keystore/debug.keystore
+          key: kotha-bubble-debug-keystore-v1
+
       - name: Ensure persistent Debug keystore (for debug builds)
+        id: debug_key
         if: steps.meta.outputs.build_type == 'debug'
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
+          NEEDS_CACHE_SAVE="false"
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             echo "Decoding persistent DEBUG_KEYSTORE_BASE64 secret -> debug.keystore"
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
@@ -162,10 +172,26 @@ jobs:
           elif [ -f "debug.keystore" ]; then
             echo "Using existing debug.keystore from repository."
             KEY_SOURCE="Repository debug.keystore"
+          elif [ -f ".ci-keystore/debug.keystore" ]; then
+            echo "Reusing cached persistent debug.keystore (keeps GitHub updates compatible without uninstalling)."
+            cp .ci-keystore/debug.keystore debug.keystore
+            KEY_SOURCE="GitHub Actions persistent cache"
+            echo "::notice::Using cached debug.keystore. For permanent backup across >7 days inactivity, paste AI Studio's debug.keystore.base64 into GitHub Secret DEBUG_KEYSTORE_BASE64."
           else
-            echo "::error::No persistent debug keystore found! Random keys force uninstalling the old app on every update. Push debug.keystore.base64 to the repo or set DEBUG_KEYSTORE_BASE64 secret (see GITHUB_BUILD_GUIDE.md)."
-            exit 1
+            echo "::warning::debug.keystore.base64 is not in the repo and DEBUG_KEYSTORE_BASE64 secret is not set. Creating a persistent cached debug.keystore so future GitHub updates keep the same key. For permanent safety, add DEBUG_KEYSTORE_BASE64 in GitHub Secrets."
+            mkdir -p .ci-keystore
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            cp debug.keystore .ci-keystore/debug.keystore
+            KEY_SOURCE="Newly created & cached debug.keystore"
+            NEEDS_CACHE_SAVE="true"
           fi
+          echo "needs_cache_save=$NEEDS_CACHE_SAVE" >> "$GITHUB_OUTPUT"
 
           SHA256=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -m1 "SHA256:" | sed 's/.*SHA256: *//' || true)
           if [ -z "$SHA256" ]; then
@@ -183,6 +209,13 @@ jobs:
             echo ""
             echo "> Keep the same SHA-256 fingerprint across installs to update without uninstalling."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save persistent Debug keystore to cache (first run only)
+        if: steps.meta.outputs.build_type == 'debug' && steps.debug_key.outputs.needs_cache_save == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .ci-keystore/debug.keystore
+          key: kotha-bubble-debug-keystore-v1
 
       - name: Decode persistent Release keystore (for release builds)
         if: steps.meta.outputs.build_type == 'release'
@@ -276,6 +309,7 @@ jobs:
         if: always()
         run: |
           rm -f my-upload-key.jks
+          rm -rf .ci-keystore
           if [ -n "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" ]; then
             rm -f debug.keystore
           fi
