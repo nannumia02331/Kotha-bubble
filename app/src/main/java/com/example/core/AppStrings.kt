@@ -145,4 +145,12 @@ data class AppStrings(
         "প্রচলিত কিবোর্ড পরিবর্তন না করেই WhatsApp, Messenger, Notes ইত্যাদিতে সরাসরি টেক্সট বসাতে অটো-টাইপ (Accessibility) চালু করুন।",
         "Enable Auto-Type (Accessibility) to insert spoken text directly into WhatsApp, Messenger, and Notes without replacing your keyboard.",
     )
+    val imeBridgeTitle = t("ইউনিভার্সাল ভয়েস ব্রিজ (যেকোনো অ্যাপে টাইপ)", "Universal Voice Bridge (Type Anywhere)")
+    val imeBridgeDesc = t(
+        "গেম, Termux, Google Docs ক্যানভাস বা যেসব এডিটরে সাধারণ অটো-টাইপ কাজ করে না, সেখানে কীবোর্ড দিয়ে লেখা যায় এমন সব জায়গায় টাইপ করতে ঐচ্ছিক Kotha Voice Bridge চালু করে বাছাই করুন।",
+        "Optional minimal bridge (not a full keyboard) to type anywhere a keyboard cursor works — including games, Termux, and Docs canvas.",
+    )
+    val imeEnableBtn = t("চালু করুন", "Enable Bridge")
+    val imeSwitchBtn = t("ব্রিজ বাছাই করুন", "Pick Bridge")
+    val imeActiveLabel = t("সক্রিয়", "Active")
 }

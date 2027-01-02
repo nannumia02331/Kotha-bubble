@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
+import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
 
 object PermissionHelper {
@@ -67,6 +68,35 @@ object PermissionHelper {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+    }
+
+    fun isImeEnabled(context: Context): Boolean {
+        return runCatching {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
+            imm.enabledInputMethodList.any { it.packageName == context.packageName }
+        }.getOrDefault(false)
+    }
+
+    fun isImeSelected(context: Context): Boolean {
+        return runCatching {
+            val current = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.DEFAULT_INPUT_METHOD,
+            ).orEmpty()
+            current.startsWith("${context.packageName}/")
+        }.getOrDefault(false)
+    }
+
+    fun openInputMethodSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun showInputMethodPicker(context: Context) {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        runCatching { imm.showInputMethodPicker() }
     }
 
     fun openSpeechOfflinePackSettings(context: Context) {

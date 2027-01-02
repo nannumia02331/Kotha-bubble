@@ -124,38 +124,22 @@ class VoiceAccessibilityService : AccessibilityService() {
             if (needsTrailingSpace) append(' ')
         }
 
-        val supportsSetText = target.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
-        val supportsPaste = target.actionList.any { it.id == AccessibilityNodeInfo.ACTION_PASTE }
-
-        // 1. Primary path: ACTION_SET_TEXT (zero clipboard interaction)
-        if (supportsSetText || !supportsPaste) {
-            val updated = before + insertion + after
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
-            }
-            val setOk = runCatching {
-                target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            }.getOrDefault(false)
-
-            if (setOk) {
-                val newCursor = (before + insertion).length
-                val selArgs = Bundle().apply {
-                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, newCursor)
-                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, newCursor)
-                }
-                runCatching { target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs) }
-                lastFocusedEditable = WeakReference(target)
-                return true
-            }
+        // 1. Primary path: try target node (and up to 2 parents for WebView/custom wrappers)
+        if (trySetTextOrPaste(target, before, insertion, after)) {
+            lastFocusedEditable = WeakReference(target)
+            return true
         }
 
-        // 2. Fallback for rich/WebView/custom editors that reject ACTION_SET_TEXT (never touch password fields)
-        if (!target.isPassword) {
-            val pasted = pasteWithClipboardRestore(target, insertion)
-            if (pasted) {
-                lastFocusedEditable = WeakReference(target)
+        // Try parent wrapper nodes (common in WebView, Compose, React Native, Google Docs)
+        var parentNode = runCatching { target.parent }.getOrNull()
+        var hops = 0
+        while (parentNode != null && hops < 2) {
+            if (trySetTextOrPaste(parentNode, before, insertion, after)) {
+                lastFocusedEditable = WeakReference(parentNode)
                 return true
             }
+            parentNode = runCatching { parentNode.parent }.getOrNull()
+            hops++
         }
 
         // 3. Final retry: request input focus and try ACTION_SET_TEXT once more
@@ -170,6 +154,46 @@ class VoiceAccessibilityService : AccessibilityService() {
             }
         }
 
+        return false
+    }
+
+    private fun trySetTextOrPaste(
+        node: AccessibilityNodeInfo,
+        before: String,
+        insertion: String,
+        after: String,
+    ): Boolean {
+        val actions = runCatching { node.actionList }.getOrDefault(emptyList())
+        val supportsSetText = actions.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+        val supportsPaste = actions.any { it.id == AccessibilityNodeInfo.ACTION_PASTE }
+
+        // Primary path: ACTION_SET_TEXT (zero clipboard interaction)
+        if (supportsSetText || !supportsPaste) {
+            val updated = before + insertion + after
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
+            }
+            val setOk = runCatching {
+                node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            }.getOrDefault(false)
+
+            if (setOk) {
+                val newCursor = (before + insertion).length
+                val selArgs = Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, newCursor)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, newCursor)
+                }
+                runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs) }
+                return true
+            }
+        }
+
+        // Fallback for rich/WebView/custom editors that reject ACTION_SET_TEXT (never touch password fields)
+        if (!runCatching { node.isPassword }.getOrDefault(false)) {
+            if (pasteWithClipboardRestore(node, insertion)) {
+                return true
+            }
+        }
         return false
     }
 
@@ -220,9 +244,15 @@ class VoiceAccessibilityService : AccessibilityService() {
     }
 
     private fun findEditableTarget(): AccessibilityNodeInfo? {
-        // 1. Currently focused input in active window
+        val isKeyboardOpen = runCatching {
+            windows.orEmpty().any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        }.getOrDefault(false)
+
+        // 1. Currently focused input in active window (accept even custom non-editable nodes when keyboard is open)
         runCatching { rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()?.let { node ->
-            if (isEditableCandidate(node)) return node
+            if (isEditableCandidate(node) || (isKeyboardOpen && runCatching { node.isEnabled }.getOrDefault(false))) {
+                return node
+            }
         }
 
         // 2. Currently focused input across interactive app windows (skip keyboard & floating overlay windows)
@@ -239,7 +269,9 @@ class VoiceAccessibilityService : AccessibilityService() {
         for (window in appWindows) {
             val root = runCatching { window.root }.getOrNull() ?: continue
             val focused = runCatching { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-            if (focused != null && isEditableCandidate(focused)) return focused
+            if (focused != null && (isEditableCandidate(focused) || (isKeyboardOpen && runCatching { focused.isEnabled }.getOrDefault(false)))) {
+                return focused
+            }
         }
 
         // 3. Cached last-focused editable node if still alive and visible

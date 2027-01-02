@@ -7,4 +7,6 @@
     <string name="notification_title">Kotha Bubble is active</string>
     <string name="notification_text">Tap the floating bubble to speak in Bengali or English.</string>
     <string name="notification_action_stop">Hide Bubble</string>
+    <string name="ime_service_label">Kotha Voice Bridge</string>
+    <string name="ime_subtype_label">Voice Bridge (বাংলা / English)</string>
 </resources>

@@ -44,6 +44,8 @@ data class PermissionSnapshot(
     val onDeviceAvailable: Boolean = false,
     val recognitionAvailable: Boolean = true,
     val networkConnected: Boolean = false,
+    val imeEnabled: Boolean = false,
+    val imeSelected: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -112,6 +114,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onDeviceAvailable = speechManager.isOnDeviceAvailable(),
             recognitionAvailable = speechManager.isRecognitionAvailable(),
             networkConnected = speechManager.isNetworkConnected(),
+            imeEnabled = PermissionHelper.isImeEnabled(appContext),
+            imeSelected = PermissionHelper.isImeSelected(appContext),
         )
     }
 

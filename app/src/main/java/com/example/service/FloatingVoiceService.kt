@@ -247,23 +247,26 @@ class FloatingVoiceService : Service() {
 
                 val (feedback, isError, pillClickAction) = when (deliveryMode) {
                     TextDeliveryMode.DIRECT_ONLY -> {
-                        val inserted = VoiceAccessibilityService.insertText(punctuated)
+                        val inserted = KothaVoiceImeService.commitText(punctuated) ||
+                            VoiceAccessibilityService.insertText(punctuated)
                         when {
                             inserted -> Triple("✓ $punctuated", false, null)
-                            !PermissionHelper.isAccessibilityServiceEnabled(this) -> Triple(
+                            !PermissionHelper.isAccessibilityServiceEnabled(this) &&
+                                !KothaVoiceImeService.isInputActive.value -> Triple(
                                 if (isBn) "সরাসরি লিখতে অটো-টাইপ চালু করুন (ট্যাপ)" else "Tap to enable Auto-Type service",
                                 true,
                                 { PermissionHelper.openAccessibilitySettings(this) },
                             )
                             else -> Triple(
-                                if (isBn) "কোনো ইনপুট ফিল্ড সিলেক্ট করা নেই (কপি হয়নি)" else "Tap an input field first (not copied)",
+                                if (isBn) "কার্সার রাখুন বা কীবোর্ড ব্রিজ বেছে নিন" else "Tap a text box or pick Voice Bridge",
                                 true,
-                                null,
+                                { PermissionHelper.showInputMethodPicker(this) },
                             )
                         }
                     }
                     TextDeliveryMode.DIRECT_WITH_FALLBACK -> {
-                        val inserted = VoiceAccessibilityService.insertText(punctuated)
+                        val inserted = KothaVoiceImeService.commitText(punctuated) ||
+                            VoiceAccessibilityService.insertText(punctuated)
                         if (inserted) {
                             Triple("✓ $punctuated", false, null)
                         } else {

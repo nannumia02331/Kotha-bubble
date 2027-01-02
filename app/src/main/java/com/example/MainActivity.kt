@@ -397,6 +397,8 @@ private fun KothaBubbleApp(viewModel: MainViewModel) {
                                     }
                                 },
                                 onOpenOfflinePacks = { PermissionHelper.openSpeechOfflinePackSettings(context) },
+                                onOpenImeSettings = { PermissionHelper.openInputMethodSettings(context) },
+                                onShowImePicker = { PermissionHelper.showInputMethodPicker(context) },
                             )
                         }
                     }

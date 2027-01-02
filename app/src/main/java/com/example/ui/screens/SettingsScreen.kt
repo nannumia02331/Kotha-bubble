@@ -94,6 +94,8 @@ fun SettingsScreen(
     onOpenAccessibility: () -> Unit,
     onRequestNotification: () -> Unit,
     onOpenOfflinePacks: () -> Unit,
+    onOpenImeSettings: () -> Unit,
+    onShowImePicker: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showCommandSheet by remember { mutableStateOf(false) }
@@ -202,6 +204,59 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(12.dp),
                     )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.imeBridgeTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = strings.imeBridgeDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (permissions.imeSelected) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = SuccessGreen.copy(alpha = 0.14f),
+                            ) {
+                                Text(
+                                    text = strings.imeActiveLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SuccessGreen,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onOpenImeSettings,
+                            modifier = Modifier.testTag("settings_open_ime"),
+                        ) {
+                            Text(if (permissions.imeEnabled) strings.granted else strings.imeEnableBtn)
+                        }
+                        Button(
+                            onClick = onShowImePicker,
+                            enabled = permissions.imeEnabled,
+                            modifier = Modifier.testTag("settings_pick_ime"),
+                        ) {
+                            Text(strings.imeSwitchBtn)
+                        }
+                    }
                 }
             }
         }

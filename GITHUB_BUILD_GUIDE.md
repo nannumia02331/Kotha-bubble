@@ -63,3 +63,12 @@ GitHub রিপোজিটরিতে যান: **Settings → Secrets and v
 5. **`v1.1.0`** এর মতো tag push করলে GitHub **Releases** পেজে স্বয়ংক্রিয়ভাবে APK ও AAB যুক্ত হয়ে যাবে।
 
 > **টিপস:** প্রথমবার কোনো নতুন Release Key দিয়ে ইনস্টল করার সময় যদি আগে অন্য কোনো key-এর (যেমন AI Studio debug build) অ্যাপ ফোনে থাকে, শুধু **সেই একবার** আগেরটি uninstall করে নতুন Release APK ইনস্টল করতে হবে। এরপর থেকে প্রতিবার একই Keystore দিয়ে বিল্ড হওয়ায় আর কখনো uninstall করতে হবে না!
+
+---
+
+## কেন এখনো Uninstall করতে হতে পারে? (দ্রুত সমাধান)
+
+- **Debug ও Release APK মিশিয়ে ফেলবেন না:** সবসময় একই ধরনের বিল্ড ব্যবহার করুন (হয় সবসময় `debug.keystore.base64` দিয়ে তৈরি Debug APK, না হয় সবসময় `RELEASE_KEYSTORE_BASE64` দিয়ে তৈরি Release APK)।
+- **`debug.keystore.base64` রিপোজিটরিতে আছে কি না দেখুন:** এটি না থাকলে প্রতিবার আলাদা র‍্যান্ডম Key তৈরি হলে আপডেট হয় না — এখন workflow এটি না পেলে স্পষ্ট Error দেখাবে এবং প্রতিটি বিল্ডের `SHA-256` ও `versionCode` Summary-তে প্রিন্ট করবে।
+- **AI Studio বনাম GitHub APK:** GitHub Actions-এর `versionCode` বেশি হওয়ায় (যেমন `12+`), এরপর AI Studio থেকে সরাসরি কম `versionCode`-এর APK ইনস্টল করতে গেলে Android ব্লক করে। সবসময় GitHub থেকে ধারাবাহিকভাবে আপডেট ইনস্টল করুন।
+
